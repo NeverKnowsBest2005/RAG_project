@@ -1,0 +1,23 @@
+# ============================================================
+# 测试环境依赖（成员六维护）
+# ============================================================
+# 重要：tests/ 下的测试套件【默认零依赖】，只用 Python 标准库
+# （unittest + http.client + http.server）即可运行：
+#
+#     python -m unittest discover -s tests -t . -v
+#
+# 下面这些是【可选增强】，不是运行测试的必要条件：
+#
+#   pytest  —— 如果你更喜欢 pytest 的报告风格。
+#              测试用例写的是 unittest.TestCase，
+#              pytest 可以直接收集，两者都行。
+#   pyyaml  —— tests/fixtures/questions.yaml 的解析器内置了一个
+#              最小 YAML 子集解析器作为兜底。装了 PyYAML 后会优先用它，
+#              这样你就可以在 yaml 里写锚点、多行文本等高级语法。
+#
+# 安装方式：
+#     python -m pip install -r requirements-test.txt
+# ============================================================
+
+pytest>=7.4
+pyyaml>=6.0

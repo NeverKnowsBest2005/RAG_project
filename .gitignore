@@ -1,4 +1,3 @@
-```gitignore
 # ==============================
 # Environment variables and secrets
 # ==============================
@@ -39,6 +38,9 @@ dist/
 htmlcov/
 .tox/
 .nox/
+# 本地临时依赖目录（沙箱环境离线安装用，不要提交）
+.pydeps/
+.tmp-pip/
 
 # Type checking and linting
 .mypy_cache/
@@ -108,4 +110,12 @@ temp/
 # ==============================
 __generated__/
 generated/
-```
+
+# ==============================
+# 测试产物（成员六维护）
+# ==============================
+# 测试报告的实际运行输出，模板本身要提交
+!docs/测试报告模板.md
+tests/.artifacts/
+tests/reports/*.html
+*.actual.json
