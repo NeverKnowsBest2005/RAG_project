@@ -174,7 +174,7 @@ def _split_document(doc_name: str, text: str) -> list[dict[str, Any]]:
                 "chunk_index": index,
                 "chunk_id": f"{doc_name}::c{index:04d}",
                 "text": body,
-                "source_path": f"tests/fixtures/kb/{doc_name}",
+                "source_path": f"knowledge_base/sample/{doc_name}",
                 "start_line": text.count("\n", 0, range_start) + 1,
                 "status": status,
             }

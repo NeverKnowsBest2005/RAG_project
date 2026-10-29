@@ -75,7 +75,7 @@ class MockRetriever:
             item.setdefault("chunk_id", f"{doc}::c{idx:04d}")
             item.setdefault("score", round(0.9 - 0.1 * idx, 3))
             item.setdefault("text", "")
-            item.setdefault("source_path", f"tests/fixtures/kb/{doc}")
+            item.setdefault("source_path", f"knowledge_base/sample/{doc}")
             item.setdefault("start_line", 1)
             out.append(item)
         return out
