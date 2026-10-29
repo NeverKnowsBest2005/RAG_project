@@ -23,7 +23,9 @@ from urllib.parse import urlparse
 # 一、契约常量
 # =============================================================================
 
-CONTRACT_VERSION = "1.0"
+#: 契约版本。v1.1 吸收了成员二实现里的 LLM_AUTH_ERROR / LLM_RATE_LIMIT
+#: 与心跳帧要求；事件名与字段保持 v1.0 不变（向后兼容）。
+CONTRACT_VERSION = "1.1"
 
 SSE_CONTENT_TYPE = "text/event-stream"
 JSON_CONTENT_TYPE = "application/json"
@@ -65,6 +67,8 @@ PRE_STREAM_ERRORS = {"EMPTY_QUESTION", "QUESTION_TOO_LONG", "INVALID_PARAMS"}
 
 #: 开流之后发出的错误（走 SSE error 事件）
 STREAM_ERRORS = {
+    "LLM_AUTH_ERROR",
+    "LLM_RATE_LIMIT",
     "LLM_TIMEOUT",
     "LLM_UPSTREAM_ERROR",
     "TOOL_ARG_INVALID",
@@ -76,6 +80,8 @@ STREAM_ERRORS = {
 
 #: 哪些错误是致命的（发完就结束，不再有 token）
 FATAL_ERRORS = {
+    "LLM_AUTH_ERROR",
+    "LLM_RATE_LIMIT",
     "LLM_TIMEOUT",
     "LLM_UPSTREAM_ERROR",
     "STREAM_ABORTED",
@@ -94,9 +100,15 @@ ERROR_HTTP_STATUS = {
     "EMPTY_QUESTION": 400,
     "QUESTION_TOO_LONG": 400,
     "INVALID_PARAMS": 400,
+    "LLM_AUTH_ERROR": 502,
+    "LLM_RATE_LIMIT": 429,
     "LLM_TIMEOUT": 504,
     "LLM_UPSTREAM_ERROR": 502,
 }
+
+#: 心跳帧：空闲超过这个秒数，服务端必须发一帧 SSE 注释（`: ping`），
+#: 否则中间的代理会把「长时间静默」判成断流。
+HEARTBEAT_INTERVAL_SEC = 15.0
 
 #: 引用标记 [1] [2]
 _REF_MARK_RE = re.compile(r"\[(\d+)\]")

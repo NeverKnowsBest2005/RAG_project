@@ -77,6 +77,36 @@ class StreamingReality(unittest.TestCase):
         if stream.token_span_ms < 5:
             self.skipTest(f"token 到达过于集中（跨度 {stream.token_span_ms:.1f}ms），本地环境无法区分")
 
+    def test_tokens_are_not_a_burst(self) -> None:
+        """判别"分批流式"和"算完再切块一次性吐出"。
+
+        为什么不能只看 ttft/total：如果上游算得极快（比如本地 mock 模型 0ms 出结果），
+        "先取完整答案再切块"也会得到很小的 ttft/total，判据失效。
+
+        更可靠的特征是**相邻 token 的间隔中位数**：
+        真实模型逐 token 生成，间隔通常是几十毫秒；
+        而"算完切块"是一次性写进管道，间隔在亚毫秒级。
+        """
+        stream = self.stream
+        tokens = stream.token_events
+        if len(tokens) < 20:
+            self.skipTest(f"token 数只有 {len(tokens)} 个，样本不足以判断节奏")
+
+        gaps = sorted(
+            tokens[i + 1].t_ms - tokens[i].t_ms for i in range(len(tokens) - 1)
+        )
+        median_gap = gaps[len(gaps) // 2]
+
+        self.assertGreaterEqual(
+            median_gap,
+            1.0,
+            f"相邻 token 间隔中位数只有 {median_gap:.3f}ms —— "
+            f"{len(tokens)} 个 token 在 {stream.token_span_ms:.1f}ms 内一次性吐出，"
+            "这不是流式，是「先算完整段再切块发送」。"
+            "根因：Agent 的模型调用是同步阻塞的（agent/agent/_env.py 的 chat() 返回完整 Message），"
+            "orchestrator._stream_answer() 只能把算好的答案切开。" + describe(stream),
+        )
+
 
 class CitationIntegrity(unittest.TestCase):
     """引用三对照：存在性 → 真实性 → 支撑性。"""
@@ -104,18 +134,34 @@ class CitationIntegrity(unittest.TestCase):
                 self.assertIsInstance(ref.get("start_line"), int, f"引用缺少 start_line：{ref}")
 
     def test_refs_come_from_this_round_retrieval(self) -> None:
-        """引用的 chunk_id 必须出现在本轮的 tool_result 里 —— 防"凭空编造引用"。"""
-        hit_chunks = self.stream.hit_chunks
-        if not hit_chunks:
-            self.skipTest("后端没有在流里下发 tool_result，无法做存在性校验")
+        """引用必须来自本轮检索 —— 防"凭空编造引用"。
 
-        for ref in self.stream.citations:
-            with self.subTest(chunk=ref.get("chunk_id")):
-                self.assertIn(
-                    ref["chunk_id"],
-                    hit_chunks,
-                    f"引用 {ref['chunk_id']!r} 不在本轮检索结果里，疑似编造",
-                )
+        契约规定 `tool_result` 事件不带完整 hits（只回传给模型），所以这里分两级：
+        * 后端下发了 `data.hits` → 逐条比对 chunk_id（最强校验）；
+        * 只下发了 `hit_count` → 退一步断言"引用可能来自某次成功的检索"。
+        """
+        hit_chunks = self.stream.hit_chunks
+        if hit_chunks:
+            for ref in self.stream.citations:
+                with self.subTest(chunk=ref.get("chunk_id")):
+                    self.assertIn(
+                        ref["chunk_id"],
+                        hit_chunks,
+                        f"引用 {ref['chunk_id']!r} 不在本轮检索结果里，疑似编造",
+                    )
+            return
+
+        # 降级校验：有引用就必须有至少一次成功的检索
+        successful = [
+            result
+            for result in self.stream.tool_results
+            if result.get("ok") is True and int(result.get("hit_count") or 0) > 0
+        ]
+        self.assertTrue(
+            successful,
+            "出现了引用，但整条流里没有任何一次成功的检索事件（tool_result ok=true 且 hit_count>0）"
+            "—— 引用很可能是凭空编造的。" + describe(self.stream),
+        )
 
     def test_refs_are_real_slices_of_source_files(self) -> None:
         """引用文本必须是原文档的真实片段 —— 防"模型改写原文当引用"。"""

@@ -149,15 +149,25 @@ class TestQuestionSet(unittest.TestCase):
         self.assertGreater(len(expanded), QUESTION_MAX_LEN)
 
     def test_fake_only_cases_are_marked(self) -> None:
-        """依赖触发标记的用例必须标 requires: fake，否则连真后端时会莫名其妙失败。"""
+        """依赖触发标记的用例必须标 requires: fake，否则连真后端时会莫名其妙失败。
+
+        __LONG_QUESTION__ 例外：它由客户端展开成超长问题，任何后端都能跑。
+        """
         for case in self.cases:
             question = str(case.get("question", ""))
-            if question.startswith("__TRIGGER_") or question == "__LONG_QUESTION__":
+            if question.startswith("__TRIGGER_"):
                 with self.subTest(case=case["id"]):
                     self.assertEqual(
                         case.get("requires"),
                         "fake",
                         f"{case['id']} 使用了触发标记，但没有标 requires: fake",
+                    )
+            elif question == "__LONG_QUESTION__":
+                with self.subTest(case=case["id"]):
+                    self.assertEqual(
+                        case.get("requires"),
+                        "any",
+                        f"{case['id']} 的超长问题是客户端展开的，应当能对真后端跑（requires: any）",
                     )
 
 
@@ -174,7 +184,7 @@ class TestContractConstants(unittest.TestCase):
         for code, status in ERROR_HTTP_STATUS.items():
             with self.subTest(code=code):
                 self.assertIn(code, ALL_ERROR_CODES)
-                self.assertIn(status, (400, 502, 504))
+                self.assertIn(status, (400, 429, 502, 504))
 
     def test_empty_marker(self) -> None:
         self.assertEqual(EMPTY_KB_MARKER, "知识库中暂无相关信息")

@@ -1,0 +1,10 @@
+# ============================================================
+# 全项目运行依赖（成员二汇总，与 backend/requirements.txt 保持一致）
+#
+# 在仓库根目录一键安装：
+#     python -m pip install -r requirements.txt
+#
+# 后端完整依赖清单见 backend/requirements.txt；
+# 本文件只是从仓库根目录安装时用的入口，避免两处清单不同步。
+# ============================================================
+-r backend/requirements.txt

@@ -1,0 +1,257 @@
+"""编排挂载点（v1.2）：把成员五的 Agent 真正接进后端。
+
+本次改动解决三个问题
+--------------------
+1. **原来根本没接 Agent**：`run_qa` 直接调 `llm.stream_chat`，流里没有
+   `tool_call` / `tool_result`，真实模式下引用恒为空。
+2. **同步/异步不匹配**：`agent.orchestrator.run_qa` 是**同步生成器**，
+   而这里是 async 生成器。直接在 async 里迭代会阻塞事件循环（并发退化成串行），
+   所以把它搬到工作线程，通过队列回传事件。
+3. **成员三未交付**：`FunctionCalling` 模块还不存在，Agent 连导入都做不到。
+   这里在导入 Agent 之前注入一个替身（`_fallback_tools`），
+   真实模块一旦出现在 `sys.modules` 里就自动不使用替身。
+
+事件映射
+--------
+    Agent 产出            →  QaEvent.kind
+    token                 →  chunk(content)
+    citation              →  citation(refs)
+    tool_call             →  tool_call
+    tool_result           →  tool_result
+    error（非致命）        →  error
+    done                  →  done
+
+致命错误（LLM_TIMEOUT / LLM_UPSTREAM_ERROR）以 `LLMError` 抛出，
+由 `main.py` 的异常处理转成 `event: error {fatal: true}`。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import sys
+import threading
+from collections.abc import AsyncIterator, Iterator, Sequence
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+
+from .config import get_settings
+from .errors import ErrorCode, LLMError
+from .schemas import CitationRef, Message, QaEvent, StreamChunk
+
+logger = logging.getLogger(__name__)
+
+#: backend/backend/app/agent_bridge.py → 仓库根目录（agent/ 与 tests/ 都在这一层）
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+#: 队列结束标记
+_END: tuple[str, Any] = ("end", None)
+
+_ORCHESTRATOR: Any = None
+
+#: Agent 抛出的错误码 → 后端错误码
+_CODE_ALIASES: dict[str, ErrorCode] = {
+    "EMPTY_QUESTION": ErrorCode.EMPTY_QUESTION,
+    "QUESTION_TOO_LONG": ErrorCode.QUESTION_TOO_LONG,
+    "INVALID_PARAMS": ErrorCode.INVALID_PARAMS,
+    "LLM_AUTH_ERROR": ErrorCode.LLM_AUTH_ERROR,
+    "LLM_RATE_LIMIT": ErrorCode.LLM_RATE_LIMIT,
+    "LLM_TIMEOUT": ErrorCode.LLM_TIMEOUT,
+    "LLM_UPSTREAM_ERROR": ErrorCode.LLM_UPSTREAM_ERROR,
+}
+
+
+# =============================================================================
+# 一、装配 Agent
+# =============================================================================
+
+
+def _ensure_repo_root_on_path() -> None:
+    root = str(_REPO_ROOT)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+
+
+def _install_tool_shim() -> bool:
+    """成员三的 FunctionCalling 未交付时注入替身。返回 True 表示用了替身。"""
+    try:
+        import FunctionCalling  # noqa: F401
+
+        return False
+    except ImportError:
+        pass
+
+    from . import _fallback_tools
+
+    sys.modules.setdefault("FunctionCalling", _fallback_tools.build_module())
+    logger.warning(
+        "FunctionCalling 模块尚未交付，已启用内置替身（检索复用测试知识库）。"
+        "仅用于联调，不能作为验收依据。"
+    )
+    return True
+
+
+def _load_orchestrator() -> Any:
+    _ensure_repo_root_on_path()
+    _install_tool_shim()
+
+    from agent.agent import orchestrator
+
+    # 没有密钥时，用内置模型替身，否则 Agent 一调模型就抛异常，链路根本走不通。
+    # 注意：orchestrator 里是 `from ._env import chat`，在模块命名空间里绑定了 `chat`，
+    # 所以这里替换的是 orchestrator.chat，不是 _env.chat。
+    if get_settings().is_mock:
+        from .agent_mock_llm import chat as mock_chat
+
+        orchestrator.chat = mock_chat
+        logger.warning(
+            "未配置大模型密钥，Agent 使用内置模型替身："
+            "答案由检索到的原文拼接，引用仍然真实可验证。"
+        )
+    return orchestrator
+
+
+def _orchestrator() -> Any:
+    global _ORCHESTRATOR
+    if _ORCHESTRATOR is None:
+        _ORCHESTRATOR = _load_orchestrator()
+    return _ORCHESTRATOR
+
+
+# =============================================================================
+# 二、同步生成器 → 异步迭代器
+# =============================================================================
+
+
+async def _aiter_blocking(source: Iterator[Any]) -> AsyncIterator[Any]:
+    """把同步生成器搬到工作线程消费，逐项回传到事件循环。
+
+    这样即使 Agent 内部在做阻塞式 HTTP 调用（同步 OpenAI 客户端），
+    也不会卡住 uvicorn 的事件循环。
+    """
+    loop = asyncio.get_running_loop()
+    queue: asyncio.Queue[tuple[str, Any]] = asyncio.Queue(maxsize=128)
+
+    def push(item: tuple[str, Any]) -> None:
+        asyncio.run_coroutine_threadsafe(queue.put(item), loop).result()
+
+    def worker() -> None:
+        try:
+            for item in source:
+                push(("item", item))
+        except BaseException as exc:  # noqa: BLE001 - 异常要原样送回事件循环
+            push(("error", exc))
+        finally:
+            try:
+                push(_END)
+            except Exception:  # noqa: BLE001 - 事件循环已关闭，忽略
+                pass
+
+    thread = threading.Thread(target=worker, name="agent-runner", daemon=True)
+    thread.start()
+
+    try:
+        while True:
+            kind, payload = await queue.get()
+            if kind == "end":
+                return
+            if kind == "error":
+                raise payload
+            yield payload
+    finally:
+        close = getattr(source, "close", None)
+        if callable(close):
+            try:
+                close()
+            except (ValueError, RuntimeError):
+                # 生成器还在工作线程里跑，交给 GC 和 daemon 线程收尾
+                pass
+
+
+# =============================================================================
+# 三、事件翻译
+# =============================================================================
+
+
+def _to_llm_error(exc: BaseException) -> LLMError:
+    code_name = str(getattr(exc, "code", "") or "")
+    code = _CODE_ALIASES.get(code_name, ErrorCode.LLM_UPSTREAM_ERROR)
+    message = str(getattr(exc, "message", "") or "") or str(exc) or "模型调用失败"
+    return LLMError(code, message)
+
+
+def _build_refs(raw: Any) -> list[CitationRef]:
+    """把 Agent 产出的引用字典收敛成契约模型；不合规的丢弃并记日志。"""
+    refs: list[CitationRef] = []
+    if not isinstance(raw, list):
+        return refs
+
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        try:
+            refs.append(CitationRef(**item))
+        except ValidationError:
+            logger.warning("Agent 产出的引用不符合契约，已丢弃：%r", item)
+    return refs
+
+
+async def run_qa(
+    question: str,
+    history: Sequence[Message | dict] | None = None,
+    top_k: int = 5,
+) -> AsyncIterator[QaEvent]:
+    """一次完整问答。`history` 暂未使用（多轮不在本阶段范围），保留以兼容调用方。"""
+    if history:
+        logger.debug("收到 %d 条历史消息，当前版本暂不使用", len(history))
+
+    orchestrator = _orchestrator()
+
+    try:
+        events = orchestrator.run_qa(question, top_k)
+    except Exception as exc:  # noqa: BLE001 - 参数错误在开流前抛出
+        raise _to_llm_error(exc) from exc
+
+    done_sent = False
+
+    async for name, data in _aiter_blocking(events):
+        if not isinstance(data, dict):
+            data = {}
+
+        if name == "token":
+            delta = str(data.get("delta", ""))
+            if delta:
+                yield QaEvent(kind="chunk", chunk=StreamChunk(kind="content", delta=delta))
+
+        elif name == "citation":
+            refs = _build_refs(data.get("refs"))
+            if refs:
+                yield QaEvent(kind="citation", refs=refs)
+
+        elif name in ("tool_call", "tool_result"):
+            yield QaEvent(kind=name, tool=dict(data))
+
+        elif name == "error":
+            # 非致命错误：工具失败、达到调用上限等。发出去，流继续。
+            logger.info("Agent 非致命错误 code=%s", data.get("code"))
+            yield QaEvent(kind="error", tool=dict(data))
+
+        elif name == "done":
+            done_sent = True
+            yield QaEvent(
+                kind="done",
+                chunk=StreamChunk(
+                    kind="finish",
+                    finish_reason=str(data.get("finish_reason") or "stop"),
+                ),
+            )
+
+    # 兜底：Agent 正常结束却没发 done 时补一个，否则前端会一直转圈
+    if not done_sent:
+        logger.warning("Agent 未发送 done 事件，已补发 finish_reason=error")
+        yield QaEvent(
+            kind="done",
+            chunk=StreamChunk(kind="finish", finish_reason="error"),
+        )

@@ -270,12 +270,12 @@
   title: 参数错误-问题超长
   question: __LONG_QUESTION__
   automated: true
-  requires: fake
+  requires: any
   expect:
     expect_http_status: 400
     expect_error_code: QUESTION_TOO_LONG
     expect_no_stream: true
-  note: 超过 2000 字符必须拒绝。question 字段由测试动态生成为 3000 字符。
+  note: 超过 2000 字符必须拒绝。__LONG_QUESTION__ 由客户端展开成 3000 字符，所以真假后端都能跑。
 
 - id: E2E-15
   suite: resilience
