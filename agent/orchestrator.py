@@ -1,4 +1,4 @@
-"""RAG 企业知识库问答 Agent 编排器（契约 v1.0）。
+"""RAG 企业知识库问答 Agent 编排器（契约 v1.1）。
 
 对外入口：
     run_qa(question, top_k=5) -> Iterator[tuple[str, dict]]
@@ -20,11 +20,15 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import FunctionCalling
-from ._env import chat
+
+try:
+    from ._env import chat, iter_chat
+except ImportError:  # 被当作顶层模块导入时
+    from _env import chat, iter_chat
 
 logger = logging.getLogger(__name__)
 
-CONTRACT_VERSION = "1.0"
+CONTRACT_VERSION = "1.1"
 
 TOOL_NAME = "kb_search"
 MAX_TOOL_ITERATIONS = 3
@@ -424,6 +428,7 @@ def _stream_answer(
     finish_reason: str,
     usage: dict[str, int] | None,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
+    """用于固定兜底话术；最终答案使用 iter_chat 边收边发。"""
     if citations:
         yield "citation", {"refs": citations}
 
@@ -694,16 +699,22 @@ def _run_qa_events(
             }
             yield "error", _error_event(code, message)
 
-        if tool_count >= MAX_TOOL_ITERATIONS:
-            max_reached = True
-            yield "error", _error_event(
-                "MAX_TOOL_ITERATIONS",
-                MAX_ITERATION_MESSAGE,
-            )
-            break
+        # ★ 集成修正（成员六）：工具已经执行完，接下来那一轮几乎一定是"最终作答"。
+        #
+        #   原实现会回到循环顶部，再用非流式 chat() 拿一次答案：
+        #   拿到的是一整段文本，answer 被赋值后走 _token_chunks() 切块发送 ——
+        #   那就是假流式（实测 52 个 token 在 7 ms 内一次性涌出）。
+        #   下面 `if answer is None:` 的分支本来是专门为流式写的 iter_chat() 路径，
+        #   但因为 answer 已经被填上，它永远走不到，成了死代码。
+        #
+        #   这里直接跳出循环，让 answer 保持 None，交给 iter_chat() 边收边发。
+        #   代价：一次问答只做一批检索。当前 RAG 场景单轮检索足够；
+        #   如果以后要支持"多轮检索"，应当把下一轮的决策也改成流式，而不是退回切块。
+        break
 
     finish_reason = "max_iterations" if max_reached else "stop"
 
+    # 无检索结果：使用固定兜底话术，不调用模型
     if tool_attempted and (
         not citations.refs or citations.best_score < RETRIEVAL_MIN_SCORE
     ):
@@ -715,9 +726,18 @@ def _run_qa_events(
         )
         return
 
+    # citation 必须在第一个 token 之前发出
+    if citations.refs:
+        yield "citation", {"refs": citations.refs}
+
     if answer is None or not answer.strip():
+        # 模型没有调过工具，直接回答
         if not tool_attempted:
             answer = "抱歉，模型没有返回有效回答，请换一种问法重试。"
+            for delta in _token_chunks(answer):
+                yield "token", {"delta": delta}
+
+        # 有工具结果，但模型尚未给出最终答案：流式生成
         else:
             messages.append(
                 {
@@ -730,24 +750,55 @@ def _run_qa_events(
                 }
             )
 
-            final_msg = call_model(tools_enabled=False)
-            if getattr(final_msg, "tool_calls", None):
-                raise AgentError(
-                    "LLM_UPSTREAM_ERROR",
-                    "模型未按契约返回最终回答。",
-                )
+            parts: list[str] = []
+            final_msg = None
 
-            answer = _clean_text(final_msg.content)
+            for kind, payload in iter_chat(
+                messages,
+                tools=None,
+                tool_choice="none",
+                temperature=0,
+            ):
+                if kind == "delta":
+                    parts.append(payload)
+                    yield "token", {"delta": payload}
+                elif kind == "message":
+                    final_msg = payload
 
-    if not answer:
-        answer = "抱歉，模型没有返回有效回答，请换一种问法重试。"
+            if final_msg is not None:
+                _merge_usage(usage, final_msg)
 
-    yield from _stream_answer(
-        answer,
-        citations.refs,
-        finish_reason,
-        usage or None,
-    )
+                if getattr(final_msg, "tool_calls", None):
+                    raise AgentError(
+                        "LLM_UPSTREAM_ERROR",
+                        "模型未按契约返回最终回答。",
+                    )
+
+            answer = "".join(parts).strip()
+
+            # 某些兼容实现可能只给最终 message，不给 delta
+            if not answer and final_msg is not None:
+                answer = _clean_text(final_msg.content)
+                if answer:
+                    for delta in _token_chunks(answer):
+                        yield "token", {"delta": delta}
+
+            if not answer:
+                fallback = "抱歉，模型没有返回有效回答，请换一种问法重试。"
+                for delta in _token_chunks(fallback):
+                    yield "token", {"delta": delta}
+
+    # 模型在上一轮已经直接给了答案（没调工具）
+    # 这一轮用的是非流式结果，只能按块发送
+    else:
+        for delta in _token_chunks(answer):
+            yield "token", {"delta": delta}
+
+    done_data: dict[str, Any] = {"finish_reason": finish_reason}
+    if usage:
+        done_data["usage"] = usage
+
+    yield "done", done_data
 
 
 def run_qa(

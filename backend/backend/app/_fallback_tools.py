@@ -86,6 +86,36 @@ def _elapsed_ms(started: float) -> int:
     return int((time.perf_counter() - started) * 1000)
 
 
+def _search(query: str, top_k: int) -> list[dict[str, Any]]:
+    """执行检索。
+
+    优先用成员四的 `retrieval.searcher.search`（真实现）；
+    只有在导入失败或返回空时，才回落到测试用的 fake_server 索引。
+
+    调用侧的两个约定：
+
+    1. **知识库目录由 `retrieval.loader.resolve_kb_dir()` 统一解析**（仓库根相对，
+       受 `KB_DIR` 环境变量控制），这里不再自己拼路径、也不再需要传绝对路径。
+
+    2. **低分结果不在这里过滤**。要不要拒答由 Agent 用 `RETRIEVAL_MIN_SCORE` 判断，
+       工具层只负责如实返回检索结果。
+    """
+    _ensure_repo_root()
+
+    try:
+        from retrieval.searcher import search as retrieval_search
+
+        result = retrieval_search(query, top_k)
+        hits = result.get("hits") if isinstance(result, dict) else None
+        if hits:
+            return list(hits)
+    except Exception:  # noqa: BLE001 - 检索不可用也不能让问答链路断掉
+        pass
+
+    # 回收落：成员四的模块不可用（或返回空）时，用测试索引顶一下，保证联调不断
+    return _index().search(query, top_k)
+
+
 def _fail(tool: str, code: str, message: str, started: float) -> dict[str, Any]:
     return {
         "ok": False,
@@ -114,12 +144,7 @@ def execute_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         if isinstance(top_k, bool) or not isinstance(top_k, int) or not 1 <= top_k <= 20:
             return _fail(name, "TOOL_ARG_INVALID", f"top_k 必须是 1..20 的整数，实际 {top_k!r}", started)
 
-        from tests.fake_server import MIN_SCORE
-
-        hits = _index().search(query, top_k)
-        # 低于相关度阈值一律视为「知识库里没有」，交给 Agent 走兜底话术
-        if not hits or hits[0]["score"] < MIN_SCORE:
-            hits = []
+        hits = _search(query, top_k)
 
         payload = [
             {

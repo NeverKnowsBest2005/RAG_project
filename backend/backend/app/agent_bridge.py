@@ -97,18 +97,24 @@ def _load_orchestrator() -> Any:
     _ensure_repo_root_on_path()
     _install_tool_shim()
 
-    from agent.agent import orchestrator
+    # 成员五把 agent 包拍平了：`agent/orchestrator.py` 是**模块**，不是包。
+    # 所以是 `import agent.orchestrator as orchestrator`，而不是
+    # `from agent.orchestrator import orchestrator`（后者会去找模块里的同名属性）。
+    # 这里**不再**回落到旧的 agent/agent/orchestrator.py —— 静默跑旧代码比直接报错更危险。
+    import agent.orchestrator as orchestrator
 
     # 没有密钥时，用内置模型替身，否则 Agent 一调模型就抛异常，链路根本走不通。
-    # 注意：orchestrator 里是 `from ._env import chat`，在模块命名空间里绑定了 `chat`，
-    # 所以这里替换的是 orchestrator.chat，不是 _env.chat。
+    # orchestrator 里是 `from ._env import chat, iter_chat`，在模块命名空间绑定了这两个名字，
+    # 所以要替换的是 orchestrator.chat / orchestrator.iter_chat，不是 _env 里的。
     if get_settings().is_mock:
         from .agent_mock_llm import chat as mock_chat
+        from .agent_mock_llm import iter_chat as mock_iter_chat
 
         orchestrator.chat = mock_chat
+        orchestrator.iter_chat = mock_iter_chat
         logger.warning(
             "未配置大模型密钥，Agent 使用内置模型替身："
-            "答案由检索到的原文拼接，引用仍然真实可验证。"
+            "答案由检索到的原文拼接，逐段流式输出（段间延迟由 LLM_MOCK_TOKEN_DELAY_MS 控制）。"
         )
     return orchestrator
 

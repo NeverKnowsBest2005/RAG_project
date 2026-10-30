@@ -5,6 +5,9 @@
 .env.*
 !.env.example
 !.env.template
+# 前端这个 .env 只放 VITE_API_BASE（后端地址），不含任何密钥，需要入库让新克隆开箱可用。
+# 注意路径是锚定的：不要放宽成 !.env，否则后端带真密钥的 .env 也会被放进来。
+!/frontend/.env
 *.pem
 *.key
 secrets/
