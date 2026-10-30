@@ -19,7 +19,9 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
-import FunctionCalling
+# 成员三的工具模块。之所以起个别名 `FunctionCalling`，是因为下面所有引用
+# （TOOLS_SCHEMA / execute_tool）都写作 `FunctionCalling.xxx`，这样一处不改。
+from tools import function_calling as FunctionCalling
 
 try:
     from ._env import chat, iter_chat

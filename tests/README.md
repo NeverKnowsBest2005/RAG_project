@@ -35,6 +35,7 @@ python -m unittest tests.test_02_quality.QualityCases.test_E2E_01 -v
 | `test_02_quality.py` | L3 端到端 | ✅ | 答案对不对、引用准不准 |
 | `test_03_resilience.py` | L3 端到端 | ✅ | 参数错误、模型故障、工具故障、流中断 |
 | `test_04_citation.py` | L3 端到端 | ✅ | 引用真实性、流式真实性、拒答纪律 |
+| `test_05_tools.py` | L2 工具单元 | ❌ | 工具 Schema、参数校验七个分支、字段透传、永不抛异常 |
 
 ---
 

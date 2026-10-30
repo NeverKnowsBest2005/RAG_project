@@ -38,11 +38,11 @@ RAG_project/
 │   └── README.md
 │
 ├── tools/                     # ── 成员三：Function Calling
-│   ├── schemas.py             # 工具 Schema 定义
-│   ├── registry.py            # 注册表
-│   ├── executor.py            # 参数校验 + 分发
-│   ├── test_tools.py
-│   └── README.md
+│   ├── registry.py            # 工具注册表（name → schema + handler）
+│   ├── function_calling.py    # ★ 对外入口：TOOLS_SCHEMA + execute_tool
+│   ├── __init__.py
+│   └── README.md              # 接口、返回格式、参数校验顺序、怎么加第二个工具
+│                              # 单测在 tests/test_05_tools.py
 │
 ├── retrieval/                 # ── 成员四：文档处理与朴素检索
 │   ├── loader.py              # 读取 + 清洗

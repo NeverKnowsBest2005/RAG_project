@@ -1,15 +1,14 @@
-"""编排挂载点（v1.2）：把成员五的 Agent 真正接进后端。
+"""编排挂载点（v1.3）：把成员五的 Agent 接进后端。
 
-本次改动解决三个问题
---------------------
+历史背景（为什么长这个样子）
+----------------------------
 1. **原来根本没接 Agent**：`run_qa` 直接调 `llm.stream_chat`，流里没有
    `tool_call` / `tool_result`，真实模式下引用恒为空。
 2. **同步/异步不匹配**：`agent.orchestrator.run_qa` 是**同步生成器**，
    而这里是 async 生成器。直接在 async 里迭代会阻塞事件循环（并发退化成串行），
    所以把它搬到工作线程，通过队列回传事件。
-3. **成员三未交付**：`FunctionCalling` 模块还不存在，Agent 连导入都做不到。
-   这里在导入 Agent 之前注入一个替身（`_fallback_tools`），
-   真实模块一旦出现在 `sys.modules` 里就自动不使用替身。
+3. 成员三的工具模块（`tools/`）已交付，Agent 直接 `from tools import function_calling`，
+   **不再需要注入任何替身**。
 
 事件映射
 --------
@@ -74,33 +73,16 @@ def _ensure_repo_root_on_path() -> None:
         sys.path.insert(0, root)
 
 
-def _install_tool_shim() -> bool:
-    """成员三的 FunctionCalling 未交付时注入替身。返回 True 表示用了替身。"""
-    try:
-        import FunctionCalling  # noqa: F401
-
-        return False
-    except ImportError:
-        pass
-
-    from . import _fallback_tools
-
-    sys.modules.setdefault("FunctionCalling", _fallback_tools.build_module())
-    logger.warning(
-        "FunctionCalling 模块尚未交付，已启用内置替身（检索复用测试知识库）。"
-        "仅用于联调，不能作为验收依据。"
-    )
-    return True
-
-
 def _load_orchestrator() -> Any:
     _ensure_repo_root_on_path()
-    _install_tool_shim()
 
     # 成员五把 agent 包拍平了：`agent/orchestrator.py` 是**模块**，不是包。
     # 所以是 `import agent.orchestrator as orchestrator`，而不是
     # `from agent.orchestrator import orchestrator`（后者会去找模块里的同名属性）。
     # 这里**不再**回落到旧的 agent/agent/orchestrator.py —— 静默跑旧代码比直接报错更危险。
+    #
+    # 工具模块（成员三）已经交付在 tools/，orchestrator 直接 `from tools import
+    # function_calling`，不再需要注入替身。
     import agent.orchestrator as orchestrator
 
     # 没有密钥时，用内置模型替身，否则 Agent 一调模型就抛异常，链路根本走不通。
