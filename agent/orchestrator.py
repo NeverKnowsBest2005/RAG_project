@@ -179,6 +179,41 @@ def _is_timeout(error: Exception) -> bool:
     return "timeout" in name or "timeout" in text or "timed out" in text
 
 
+def _status_of(error: Exception) -> int | None:
+    """尽力从 SDK 异常里抠出上游 HTTP 状态码。
+
+    openai SDK 的 `APIStatusError` 有 `.status_code`；
+    也有实现只把状态码塞在 `.response.status_code` 里。
+    """
+    for holder in (error, getattr(error, "response", None)):
+        if holder is None:
+            continue
+        status = getattr(holder, "status_code", None)
+        if isinstance(status, int):
+            return status
+    return None
+
+
+def _classify_model_error(error: Exception) -> tuple[str, str]:
+    """把模型调用异常收敛成契约里的错误码，让前端能给出准确提示。
+
+    区分这几类是有实际价值的：
+    - 密钥错（401/403）→ LLM_AUTH_ERROR，提示"服务配置异常，请联系管理员"
+    - 限流（429）→ LLM_RATE_LIMIT，提示"请求过于频繁"
+    - 超时 → LLM_TIMEOUT，提示"回答超时，请重试"
+    - 其余 → LLM_UPSTREAM_ERROR
+    全都归成"服务异常"的话，配错密钥时会查很久。
+    """
+    status = _status_of(error)
+    if status in (401, 403):
+        return "LLM_AUTH_ERROR", "模型密钥无效或无权限，请联系管理员检查配置。"
+    if status == 429:
+        return "LLM_RATE_LIMIT", "模型服务请求过于频繁，请稍后重试。"
+    if status in (408, 504) or _is_timeout(error):
+        return "LLM_TIMEOUT", "模型响应超时，请稍后重试。"
+    return "LLM_UPSTREAM_ERROR", "模型服务暂时不可用，请稍后重试。"
+
+
 def _merge_usage(total: dict[str, int], msg: Any) -> None:
     usage = getattr(msg, "usage", None)
     if usage is None:
@@ -471,15 +506,8 @@ def _run_qa_events(
             )
         except Exception as exc:
             logger.exception("模型调用失败")
-            if _is_timeout(exc):
-                raise AgentError(
-                    "LLM_TIMEOUT",
-                    "模型响应超时（30s），请稍后重试。",
-                ) from exc
-            raise AgentError(
-                "LLM_UPSTREAM_ERROR",
-                "模型服务暂时不可用，请稍后重试。",
-            ) from exc
+            code, message = _classify_model_error(exc)
+            raise AgentError(code, message) from exc
 
         if msg is None:
             raise AgentError(

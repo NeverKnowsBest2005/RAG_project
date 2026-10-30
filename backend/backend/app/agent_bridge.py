@@ -204,37 +204,47 @@ async def run_qa(
 
     done_sent = False
 
-    async for name, data in _aiter_blocking(events):
-        if not isinstance(data, dict):
-            data = {}
+    # 注意：Agent 的致命错误（模型鉴权失败、超时等）是在**迭代过程中**抛出的，
+    # 不是 run_qa() 调用时。所以这里必须再包一层 try/except，
+    # 否则 AgentError 会被 main.py 的兜底 except 吃掉，变成笼统的 STREAM_ABORTED，
+    # 前端就分不清"密钥配错了"和"服务挂了"。
+    try:
+        async for name, data in _aiter_blocking(events):
+            if not isinstance(data, dict):
+                data = {}
 
-        if name == "token":
-            delta = str(data.get("delta", ""))
-            if delta:
-                yield QaEvent(kind="chunk", chunk=StreamChunk(kind="content", delta=delta))
+            if name == "token":
+                delta = str(data.get("delta", ""))
+                if delta:
+                    yield QaEvent(kind="chunk", chunk=StreamChunk(kind="content", delta=delta))
 
-        elif name == "citation":
-            refs = _build_refs(data.get("refs"))
-            if refs:
-                yield QaEvent(kind="citation", refs=refs)
+            elif name == "citation":
+                refs = _build_refs(data.get("refs"))
+                if refs:
+                    yield QaEvent(kind="citation", refs=refs)
 
-        elif name in ("tool_call", "tool_result"):
-            yield QaEvent(kind=name, tool=dict(data))
+            elif name in ("tool_call", "tool_result"):
+                yield QaEvent(kind=name, tool=dict(data))
 
-        elif name == "error":
-            # 非致命错误：工具失败、达到调用上限等。发出去，流继续。
-            logger.info("Agent 非致命错误 code=%s", data.get("code"))
-            yield QaEvent(kind="error", tool=dict(data))
+            elif name == "error":
+                # 非致命错误：工具失败、达到调用上限等。发出去，流继续。
+                logger.info("Agent 非致命错误 code=%s", data.get("code"))
+                yield QaEvent(kind="error", tool=dict(data))
 
-        elif name == "done":
-            done_sent = True
-            yield QaEvent(
-                kind="done",
-                chunk=StreamChunk(
-                    kind="finish",
-                    finish_reason=str(data.get("finish_reason") or "stop"),
-                ),
-            )
+            elif name == "done":
+                done_sent = True
+                yield QaEvent(
+                    kind="done",
+                    chunk=StreamChunk(
+                        kind="finish",
+                        finish_reason=str(data.get("finish_reason") or "stop"),
+                    ),
+                )
+    except LLMError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - 迭代期异常统一转成契约错误码
+        logger.warning("Agent 执行中断：%s: %s", type(exc).__name__, exc)
+        raise _to_llm_error(exc) from exc
 
     # 兜底：Agent 正常结束却没发 done 时补一个，否则前端会一直转圈
     if not done_sent:
