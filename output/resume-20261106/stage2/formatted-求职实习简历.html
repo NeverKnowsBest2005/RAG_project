@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="docx-page-size" content="A4">
+  <title>求职实习简历（技术项目增强版）</title>
+  <style>
+  :root {
+    /* ===== Design Tokens: modern-minimal (general) ===== */
+    --typography-fontFamily-heading: "PingFang SC", "微软雅黑", "Microsoft YaHei", sans-serif;
+    --typography-fontFamily-body: "PingFang SC", "微软雅黑", "Microsoft YaHei", sans-serif;
+    --typography-fontFamily-bodyLatin: "Inter", "Helvetica Neue", Arial, sans-serif;
+    --typography-fontSize-title: 24pt;
+    --typography-fontSize-h1: 20pt;
+    --typography-fontSize-h2: 14pt;
+    --typography-fontSize-h3: 12pt;
+    --typography-fontSize-body: 10.5pt;
+    --typography-fontSize-small: 9pt;
+    --typography-lineHeight-body: 1.6;
+    --typography-lineHeight-heading: 1.3;
+    --typography-fontWeight-heading: 600;
+    --typography-fontWeight-body: 400;
+    --color-primary: #2563EB;
+    --color-text: #111827;
+    --color-textSecondary: #6B7280;
+    --color-heading: #111827;
+    --color-border: #E5E7EB;
+    --color-divider: #F3F4F6;
+    --color-background: #FFFFFF;
+    --color-highlight: #EEF4FB;
+    --spacing-paragraph: 0.5em;
+    --spacing-section: 1.6em;
+    --spacing-block: 0.9em;
+    --spacing-listItemGap: 0.35em;
+    --spacing-tableCell: 0.45em 0.7em;
+    --spacing-tagPadding: 0.5em 0.8em;
+    --spacing-h2PaddingBottom: 0.2em;
+    --spacing-listIndent: 1.6em;
+    --layout-pageSize: A4;
+    --page-content-width: 15.6cm;
+    /* ===== Local aliases ===== */
+    --fs-h1: var(--typography-fontSize-title);
+    --fs-h2: var(--typography-fontSize-h2);
+    --fs-h3: var(--typography-fontSize-h3);
+    --fs-body: var(--typography-fontSize-body);
+    --fs-small: var(--typography-fontSize-small);
+    --ff-heading: var(--typography-fontFamily-heading);
+    --ff-body: var(--typography-fontFamily-body);
+    --lh-body: var(--typography-lineHeight-body);
+    --lh-heading: var(--typography-lineHeight-heading);
+    --fw-bold: 700;
+    --fw-heading: var(--typography-fontWeight-heading);
+    --color-muted: var(--color-textSecondary);
+  }
+
+  @page { @bottom-center { content: counter(page); } }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: var(--ff-body);
+    font-size: var(--fs-body);
+    line-height: var(--lh-body);
+    color: var(--color-text);
+    background: var(--color-background);
+    max-width: var(--page-content-width);
+    margin-left: auto;
+    margin-right: auto;
+    padding: 1.2cm 0;
+  }
+
+  h1, h2, h3 {
+    font-family: var(--ff-heading);
+    line-height: var(--lh-heading);
+    color: var(--color-heading);
+  }
+  h1 {
+    font-size: var(--fs-h1);
+    font-weight: var(--fw-bold);
+    text-align: center;
+    margin-top: 0;
+    margin-bottom: var(--spacing-paragraph);
+  }
+  h2 {
+    font-size: var(--fs-h2);
+    font-weight: var(--fw-heading);
+    color: var(--color-primary);
+    margin-top: var(--spacing-section);
+    margin-bottom: var(--spacing-paragraph);
+    border-bottom: 1.5pt solid var(--color-primary);
+    padding-bottom: var(--spacing-h2PaddingBottom);
+  }
+  h3 {
+    font-size: var(--fs-h3);
+    font-weight: var(--fw-heading);
+    margin-top: var(--spacing-block);
+    margin-bottom: var(--spacing-paragraph);
+  }
+
+  p {
+    font-family: var(--ff-body);
+    font-size: var(--fs-body);
+    line-height: var(--lh-body);
+    color: var(--color-text);
+    margin-bottom: var(--spacing-paragraph);
+  }
+
+  ul { padding-left: var(--spacing-listIndent); margin-bottom: var(--spacing-paragraph); }
+  li {
+    font-family: var(--ff-body);
+    font-size: var(--fs-body);
+    line-height: var(--lh-body);
+    color: var(--color-text);
+    margin-bottom: var(--spacing-listItemGap);
+  }
+
+  table {
+    border-collapse: collapse;
+    width: 100%;
+    margin-bottom: var(--spacing-block);
+  }
+  th, td {
+    font-family: var(--ff-body);
+    font-size: var(--fs-body);
+    line-height: var(--lh-body);
+    color: var(--color-text);
+    padding: var(--spacing-tableCell);
+    border: 1px solid var(--color-border);
+    vertical-align: top;
+  }
+  th {
+    font-weight: var(--fw-bold);
+    background: var(--color-highlight);
+    color: var(--color-heading);
+    text-align: left;
+  }
+
+  .subtitle {
+    font-family: var(--ff-body);
+    font-size: var(--fs-h3);
+    font-weight: var(--fw-heading);
+    color: var(--color-primary);
+    text-align: center;
+    margin-bottom: var(--spacing-paragraph);
+  }
+  .section-label {
+    font-family: var(--ff-body);
+    font-size: var(--fs-small);
+    font-weight: var(--fw-bold);
+    color: var(--color-muted);
+    text-align: center;
+    letter-spacing: 0.3em;
+    margin-bottom: var(--spacing-section);
+  }
+  .meta-line {
+    font-family: var(--ff-body);
+    font-size: var(--fs-body);
+    color: var(--color-muted);
+    margin-bottom: var(--spacing-paragraph);
+  }
+  .tag-line {
+    font-family: var(--ff-body);
+    font-size: var(--fs-body);
+    color: var(--color-text);
+    background: var(--color-highlight);
+    border-left: 3pt solid var(--color-primary);
+    padding: var(--spacing-tagPadding);
+    margin-bottom: var(--spacing-paragraph);
+  }
+  .label-p {
+    font-family: var(--ff-body);
+    font-size: var(--fs-body);
+    font-weight: var(--fw-bold);
+    color: var(--color-heading);
+    margin-bottom: var(--spacing-listItemGap);
+  }
+  </style>
+</head>
+<body>
+  <section role="body">
+    <h1>求职实习简历</h1>
+    <p class="subtitle">技术项目增强版</p>
+    <p class="section-label">AI 应用开发 / Python 开发 / 嵌入式软件开发</p>
+
+    <h2>一、个人简介</h2>
+    <p>具备良好的编程基础和算法能力，拥有算法竞赛获奖经历及多个软硬件项目实践经验。熟悉 Python、Java、C/C++ 等编程语言，曾获蓝桥杯国赛三等奖、码蹄杯国赛银奖。参与开发 RAG 企业级智能知识库问答系统，具备 Agent 编排、Function Calling、检索算法及前后端协作实践经验；具有 STM32 嵌入式开发经历，接触摄像头图像采集、LCD 显示、传感器数据采集及人脸识别等功能。了解深度学习基本原理，能够使用 PyTorch，熟悉 Codex、DSH、CodeBuddy 等 AI 编程工具，具备较强的自主学习和问题分析能力。</p>
+
+    <h2>二、竞赛经历</h2>
+    <p>在两项全国性程序设计竞赛中均获总决赛奖项，具体情况如下。</p>
+    <h3>（一）蓝桥杯全国软件和信息技术专业人才大赛</h3>
+    <ul>
+      <li>获得全国总决赛三等奖。</li>
+      <li>通过竞赛训练积累数据结构、算法设计及程序实现经验。</li>
+    </ul>
+    <h3>（二）码蹄杯全国大学生程序设计竞赛</h3>
+    <ul>
+      <li>获得全国总决赛银奖。</li>
+      <li>具备较好的算法思维、逻辑分析和复杂问题拆解能力。</li>
+    </ul>
+
+    <h2>三、项目经历</h2>
+    <p>先后完成一个 AI 应用开发项目和两个嵌入式开发项目，涵盖 RAG 问答系统与 STM32 视觉、控制系统。</p>
+    <h3>（一）RAG 企业级智能知识库问答系统（重点项目 · 团队项目）</h3>
+    <p class="tag-line">&nbsp;&nbsp;<strong>技术栈：</strong>Vue3、Vite、SSE、FastAPI、httpx、OpenAI 兼容协议、Agent、Function Calling、Bigram、IDF、pytest、Mock</p>
+    <p class="label-p">项目简介</p>
+    <p>面向企业知识管理和信息查询场景，开发基于 RAG（检索增强生成）的智能知识库问答系统，实现用户自然语言提问、知识检索、大语言模型生成回答及来源引用。系统采用轻量化自主实现方案，不依赖 LangChain 等第三方编排框架及向量数据库。</p>
+    <p class="label-p">核心功能与技术实现</p>
+    <ul>
+      <li><strong>前端交互：</strong>使用 Vue3 + Vite 构建问答页面，通过 SSE 实现模型回答的流式展示，并支持问题输入和来源引用展示。</li>
+      <li><strong>后端接口：</strong>基于 FastAPI 构建问答 API，使用 httpx 与多个支持 OpenAI 兼容协议的 LLM 供应商进行交互，实现模型请求与响应处理。</li>
+      <li><strong>Agent 编排：</strong>采用纯手写 Agent 编排逻辑，结合 Function Calling 实现模型与知识检索工具之间的交互，完成工具调用、结果返回及后续回答生成。</li>
+      <li><strong>知识检索：</strong>自主实现基于 Bigram 分词和 IDF 权重的朴素检索算法，对知识内容进行相关性评分，完成基础知识召回，不依赖向量数据库。</li>
+      <li><strong>测试验证：</strong>使用 pytest + Mock 进行接口及核心流程测试，模拟外部 LLM 服务响应，降低测试对真实模型服务的依赖。</li>
+    </ul>
+    <p class="label-p">项目收获</p>
+    <p>深入理解 RAG 系统的基本工作流程，掌握前后端流式交互、Agent 工具调用、轻量级文本检索及自动化测试的基本实现思路，积累了独立分析和实现 AI 应用核心模块的经验。</p>
+
+    <h3>（二）STM32 人脸识别与图像采集系统（重点项目 · 嵌入式项目）</h3>
+    <p class="tag-line">&nbsp;&nbsp;<strong>技术栈：</strong>STM32、C 语言、OV5640、DCMI、DMA、SCCB、LCD、图像处理、嵌入式开发</p>
+    <p class="label-p">项目简介</p>
+    <p>基于 STM32 微控制器和 OV5640 摄像头构建嵌入式视觉系统，通过 DCMI 接口采集摄像头图像，结合 DMA 完成图像数据传输，由 STM32 本机算法执行人脸识别相关处理，并通过 LED 和 LCD 实现识别结果提示及图像显示。</p>
+    <p class="label-p">核心功能与技术实现</p>
+    <ul>
+      <li><strong>图像采集：</strong>使用 OV5640 摄像头，通过 DCMI + DMA 完成图像数据采集和传输，结合 SCCB 完成摄像头配置，实现约 20 FPS 的摄像头预览。</li>
+      <li><strong>本机识别：</strong>在 STM32 本机运行人脸识别算法，完成图像处理和识别相关逻辑，不依赖独立串口人脸识别模块。</li>
+      <li><strong>显示交互：</strong>基于 7 寸 RGB LCD 实现图像预览及识别结果显示，通过 LED 提供状态提示。</li>
+      <li><strong>系统集成：</strong>完成摄像头采集、图像处理、识别逻辑和显示提示等模块的协同运行。</li>
+    </ul>
+    <p class="label-p">项目收获</p>
+    <p>熟悉 STM32 平台下摄像头图像采集、DMA 数据传输和 LCD 显示的基本实现过程，积累了嵌入式视觉系统的软硬件集成与调试经验。</p>
+
+    <h3>（三）STM32 智能家居中控终端（嵌入式综合项目）</h3>
+    <p class="tag-line">&nbsp;&nbsp;<strong>技术栈：</strong>STM32、C 语言、DHT11、ADC、LTDC、SDRAM、RGB LCD、OV5640、DCMI、DMA、SCCB</p>
+    <p class="label-p">项目简介</p>
+    <p>基于 STM32 开发智能家居中控终端，实现环境数据采集、电压监测、摄像头预览、LCD 图形显示及异常状态预警等功能，构建集数据采集、信息显示和状态反馈于一体的嵌入式控制系统。</p>
+    <p class="label-p">核心功能与技术实现</p>
+    <ul>
+      <li><strong>环境数据采集：</strong>使用 DHT11 采集温湿度数据，采用约 2 秒的采集周期；通过 ADC 采集 PA5 引脚电压，实现 0～3.3V 范围内的模拟量监测。</li>
+      <li><strong>图形显示：</strong>基于 LTDC + SDRAM 驱动 7 寸 RGB LCD，实现首页信息显示及局部刷新。</li>
+      <li><strong>摄像头预览：</strong>集成 OV5640 摄像头，通过 DCMI + DMA + SCCB 实现图像采集及约 20 FPS 的实时预览。</li>
+      <li><strong>阈值预警：</strong>实现温度、湿度及电压越限检测，通过红绿 LED 状态变化提示系统运行状态及异常情况。</li>
+      <li><strong>交互控制：</strong>通过 KEY0 按键实现页面切换，提供基本的人机交互功能。</li>
+      <li><strong>上电自检：</strong>实现 SDRAM 校验、LCD 面板 ID 检测及红绿蓝三色显示测试，提高系统初始化阶段的故障发现能力。</li>
+    </ul>
+    <p class="label-p">项目收获</p>
+    <p>掌握多种 STM32 外设和硬件接口的综合应用，积累传感器数据采集、图像传输、显示驱动、状态控制及多模块协同调试经验。</p>
+
+    <h2>四、专业技能</h2>
+    <table>
+      <thead>
+        <tr><th>技能方向</th><th>技能描述</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>编程语言</td><td>熟悉 Python、Java、C/C++，具备数据结构与算法基础</td></tr>
+        <tr><td>Python 开发</td><td>具有 FastAPI 项目实践经验，了解 HTTP 接口开发及异步请求处理</td></tr>
+        <tr><td>AI 应用开发</td><td>了解 RAG、Agent、Function Calling、SSE 等技术，具备自主实现简单 Agent 编排和文本检索的经验</td></tr>
+        <tr><td>深度学习</td><td>了解深度学习基本原理，能够使用 PyTorch</td></tr>
+        <tr><td>嵌入式开发</td><td>熟悉 STM32 项目开发，具有 DCMI、DMA、ADC、LTDC 等外设应用经验</td></tr>
+        <tr><td>开发工具</td><td>熟悉 Codex、DSH、CodeBuddy 等 AI Agent 编程辅助工具</td></tr>
+      </tbody>
+    </table>
+
+    <h2>五、个人优势</h2>
+    <ul>
+      <li><strong>算法基础扎实：</strong>具有蓝桥杯、码蹄杯竞赛获奖经历，具备较好的逻辑思维、算法分析和问题解决能力。</li>
+      <li><strong>项目实践丰富：</strong>具有 AI 应用开发和嵌入式开发经历，能够参与从功能设计、程序实现到系统调试的开发流程。</li>
+      <li><strong>技术学习能力强：</strong>能够主动学习新技术，阅读技术文档，并借助 AI 编程工具提高开发效率。</li>
+      <li><strong>工程实践意识：</strong>注重代码实现、模块协作和测试验证，具有一定的独立分析问题和团队协作能力。</li>
+    </ul>
+
+    <h2>六、实习信息</h2>
+    <table>
+      <thead>
+        <tr><th>项目</th><th>内容</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>当前年级</td><td>本科大三</td></tr>
+        <tr><td>实习状态</td><td>可投入较多时间参与实习</td></tr>
+        <tr><td>到岗时间</td><td>待填写</td></tr>
+        <tr><td>每周出勤</td><td>待填写</td></tr>
+        <tr><td>期望实习周期</td><td>待填写</td></tr>
+      </tbody>
+    </table>
+  </section>
+</body>
+</html>

@@ -42,8 +42,8 @@ from .schemas import CitationRef, Message, QaEvent, StreamChunk
 
 logger = logging.getLogger(__name__)
 
-#: backend/backend/app/agent_bridge.py → 仓库根目录（agent/ 与 tests/ 都在这一层）
-_REPO_ROOT = Path(__file__).resolve().parents[3]
+#: backend/app/agent_bridge.py → 仓库根目录（agent/ 与 tests/ 都在这一层）
+_REPO_ROOT = Path(__file__).resolve().parents[2]
 
 #: 队列结束标记
 _END: tuple[str, Any] = ("end", None)

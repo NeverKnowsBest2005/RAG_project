@@ -11,9 +11,7 @@
 RAG_project/
 ├── README.md                  # 分工说明（原始文档，勿改）
 ├── CONTRIBUTING.md            # 本文件：协作规范
-├── requirements.txt           # 运行依赖（成员二汇总）
-├── requirements-test.txt      # 测试依赖（成员六维护）
-├── .env.example               # 环境变量模板（只放占位符，不放真 key）
+├── requirements-test.txt      # 集成测试的可选增强依赖
 ├── .gitignore
 │
 ├── frontend/                  # ── 成员一：前端
@@ -21,70 +19,75 @@ RAG_project/
 │   ├── package.json
 │   └── README.md              # 启动说明 + 接口对接说明
 │
-├── backend/                   # ── 成员二：后端 API + LLM 接入
+├── backend/                   # ── 成员二：后端 API + LLM 接入（单层目录）
+│   ├── .env.example           # 环境变量模板（只放占位符）
+│   ├── requirements.txt       # 后端运行依赖
+│   ├── pytest.ini
+│   ├── __init__.py            # 让仓库根可用 backend.app.* 导入
 │   ├── app/
-│   │   ├── main.py            # FastAPI 入口
-│   │   ├── config.py          # 读 .env
-│   │   ├── api/chat.py        # POST /api/chat
-│   │   ├── sse.py             # SSE 编码（严格按 docs/接口规范.md）
-│   │   └── llm/client.py      # 统一模型调用封装
-│   └── README.md
+│   │   ├── main.py            # FastAPI 入口 / SSE / 心跳
+│   │   ├── config.py          # 读 .env + 启动自检
+│   │   ├── schemas.py         # 契约数据模型
+│   │   ├── sse.py             # SSE 编码
+│   │   ├── errors.py          # 错误码 + 异常处理
+│   │   ├── llm.py             # 统一模型调用
+│   │   ├── mock_llm.py        # Mock 流
+│   │   ├── providers.py       # 供应商预设
+│   │   ├── agent_bridge.py    # Agent 挂载点
+│   │   └── agent_mock_llm.py  # 无密钥时的 Agent 模型替身
+│   ├── docs/                  # handover.md / api.md
+│   ├── scripts/               # smoke_test.sh
+│   ├── tests/                 # 后端 pytest 用例
+│   └── README.md              # 后端启动 / 接口 / 测试说明
 │
 ├── agent/                     # ── 成员五：Agent 调度
 │   ├── orchestrator.py        # 问答主循环
-│   ├── prompt.py
-│   ├── exceptions.py
-│   ├── cli_demo.py            # 命令行 Demo（交付物）
+│   ├── _env.py                # 模型调用与消息类型
 │   └── README.md
 │
 ├── tools/                     # ── 成员三：Function Calling
 │   ├── registry.py            # 工具注册表（name → schema + handler）
 │   ├── function_calling.py    # ★ 对外入口：TOOLS_SCHEMA + execute_tool
 │   ├── __init__.py
-│   └── README.md              # 接口、返回格式、参数校验顺序、怎么加第二个工具
-│                              # 单测在 tests/test_05_tools.py
+│   └── README.md
 │
 ├── retrieval/                 # ── 成员四：文档处理与朴素检索
 │   ├── loader.py              # 读取 + 清洗
 │   ├── chunker.py             # 切分
-│   ├── index.py               # BM25 / TF-IDF 索引
+│   ├── index.py               # 倒排索引 / 打分
 │   ├── searcher.py            # 统一检索入口
-│   ├── test_retrieval.py
+│   ├── selfcheck.py           # 检索自检
 │   └── README.md
 │
 ├── knowledge_base/            # 知识库数据
-│   └── sample/                # 示例文档（成员四提供）
+│   └── sample/                # 示例文档
 │
-├── tests/                     # ── 成员六：集成测试（本次交付）
+├── tests/                     # ── 成员六：集成测试
 │   ├── README.md              # 测试指南：怎么跑、怎么加用例
-│   ├── protocol.py            # 接口契约的可执行定义（唯一事实来源）
+│   ├── protocol.py            # 接口契约的可执行定义
 │   ├── base.py                # 测试基座：启动假后端 / 连真后端
-│   ├── fake_server.py         # 契约参考实现（假后端，可独立跑）
-│   ├── mocks/
-│   │   ├── mock_llm.py        # 可脚本化 LLM 替身
-│   │   └── mock_retriever.py  # 可脚本化检索替身
-│   └── fixtures/
-│       ├── kb/                # 8 篇带陷阱的测试知识文档
-│       └── questions.yaml     # 22 条测试用例 + 预期答案
+│   ├── fake_server.py         # 契约参考实现（假后端）
+│   ├── mocks/                 # 可脚本化 LLM / 检索替身
+│   └── fixtures/              # 测试知识文档 + 问题集
 │
-├── docs/                      # ── 成员六
-│   ├── 接口规范.md             # ★ 全组契约，改代码前先看这个
-│   ├── 测试报告模板.md
-│   ├── 验收清单.md
-│   └── 部署与启动说明.md
-│
-└── scripts/                   # 一键启动脚本
+└── docs/                      # ── 成员六
+    ├── 接口规范.md             # ★ 全组契约，改代码前先看这个
+    ├── 测试报告模板.md
+    ├── 验收清单.md
+    └── 部署与启动说明.md
 ```
 
-**包导入约定：** 所有 Python 模块从**仓库根目录**导入，例如：
+**包导入约定：** 业务模块从**仓库根目录**导入；后端既可从根目录用包路径导入，也可在 `backend/` 目录内用 `app.*` 导入：
 
 ```python
 from agent.orchestrator import run_qa
 from retrieval.searcher import search
-from tools.executor import execute_tool
+from tools.function_calling import execute_tool
+from backend.app.main import app          # 仓库根目录
+# 在 backend/ 目录内也可以：from app.main import app
 ```
 
-因此启动任何脚本都必须在仓库根目录执行，或把根目录加入 `PYTHONPATH`。不要写 `sys.path.append('../..')` 这类相对路径 hack。
+因此启动业务脚本默认在仓库根目录执行，或把根目录加入 `PYTHONPATH`；后端按上面的两种方式之一启动。不要写 `sys.path.append('../..')` 这类相对路径 hack。
 
 ---
 

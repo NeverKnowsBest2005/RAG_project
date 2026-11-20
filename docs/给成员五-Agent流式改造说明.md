@@ -46,7 +46,7 @@ orchestrator.py:430         for delta in _token_chunks(answer):   ← 只能把�
 
 我上一轮说过"要改 `AsyncOpenAI`"，**那个建议可以撤回**。原因：
 
-`backend/backend/app/agent_bridge.py` 里，我已经把 `run_qa` 整个生成器**搬到工作线程**里跑了：
+`backend/app/agent_bridge.py` 里，我已经把 `run_qa` 整个生成器**搬到工作线程**里跑了：
 
 ```python
 def worker():
@@ -272,7 +272,7 @@ print('delta 段数 =', count)
 
 ```bash
 # 终端 A
-cd backend/backend
+cd backend
 uvicorn app.main:app --port 8000
 
 # 终端 B（仓库根目录）

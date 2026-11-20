@@ -261,4 +261,6 @@ if __name__ == "__main__":
     import uvicorn
 
     _cfg = get_settings()
-    uvicorn.run("app.main:app", host=_cfg.host, port=_cfg.port, reload=False)
+    # 传 app 对象而不是 "app.main:app" 字符串：从仓库根目录 `python -m backend.app.main`
+    # 启动时顶层模块名是 backend.app.main，字符串导入会找不到 `app`。
+    uvicorn.run(app, host=_cfg.host, port=_cfg.port, reload=False)

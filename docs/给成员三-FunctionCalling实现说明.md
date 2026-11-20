@@ -21,7 +21,7 @@ WARNING  FunctionCalling 模块尚未交付，已启用内置替身（检索复�
         仅用于联调，不能作为验收依据。
 ```
 
-这条警告的出处是 `backend/backend/app/agent_bridge.py` 的 `_install_tool_shim()`：
+这条警告的出处是 `backend/app/agent_bridge.py` 的 `_install_tool_shim()`：
 它先尝试 `import FunctionCalling`，失败就用我写的替身顶上。
 
 **你把模块放到正确位置、导出正确的两个符号，这条警告就会自动消失，替身自动失效。**
@@ -227,7 +227,7 @@ hits = _index().search(query, top_k)
 
 它返回的 hit 字段和你需要的**完全一致**（`chunk_id`/`doc_name`/`chunk_index`/`score`/`text`/`source_path`/`start_line`）。
 
-> 参考实现我已经写好了一份，直接看 `backend/backend/app/_fallback_tools.py`，
+> 参考实现我已经写好了一份，直接看 `backend/app/_fallback_tools.py`，
 > 你要的功能它全都实现了。**但那是我为了联调写的替身，验收时不能算你的交付物**——
 > 请自己写一份放进 `FunctionCalling.py`，逻辑可以借鉴。
 
@@ -352,7 +352,7 @@ print(F.execute_tool('kb_search', {'query': '年假', 'foo': 1}))     # ok=True�
 
 ```bash
 # 终端 A
-cd backend/backend
+cd backend
 uvicorn app.main:app --port 8000
 
 # 终端 B（仓库根目录）

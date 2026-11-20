@@ -478,8 +478,8 @@ curl -N -X POST http://<后端地址>:8000/api/chat \
 ```bash
 # 在仓库根目录执行
 python -m venv backend/.venv
-backend/.venv/bin/python -m pip install -r requirements.txt     # Windows: backend\.venv\Scripts\python.exe -m pip ...
-cp .env.example .env                                            # 不填密钥也能跑（Mock 模式）
+backend/.venv/bin/python -m pip install -r backend/requirements.txt   # Windows: backend\.venv\Scripts\python.exe -m pip ...
+cp backend/.env.example backend/.env                                  # 不填密钥也能跑（Mock 模式）
 
 # 方式一（团队规范，推荐）：从仓库根目录启动
 backend/.venv/bin/python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
@@ -495,7 +495,8 @@ cd backend
 # 自动化测试（无需密钥、不联网）；在 backend/ 目录执行
 .venv/bin/python -m pytest -q
 
-# 接口冒烟（需先启动服务）
+# 接口冒烟（回到仓库根目录；需先启动服务）
+cd ..
 bash backend/scripts/smoke_test.sh
 ```
 
@@ -507,4 +508,4 @@ bash backend/scripts/smoke_test.sh
 |---|---|---|---|
 | v0.1 | 2026-10-28 | 初版，契约冻结（仅一个接口 `POST /api/chat`） | 前端/Agent 可开工 |
 | v0.1.1 | 2026-10-28 | 补充「三十秒速览」：前端 7 条、Agent 7 条 | 可直接转发 |
-| **v1.1** | 2026-10-28 | 事件名 `start/token/citation`；`CitationRef` 8 字段；400 契约错误码 + `error.fatal`；新增 `GET /health` 与心跳；吸收 `LLM_AUTH_ERROR/LLM_RATE_LIMIT`；`stream:false` 保留为调试接口；`.env` 移到仓库根目录；启动命令支持 `backend.app.main` | 前端按新事件名对接；Agent 按 `QaEvent` 三态接入 |
+| **v1.1** | 2026-10-28 | 事件名 `start/token/citation`；`CitationRef` 8 字段；400 契约错误码 + `error.fatal`；新增 `GET /health` 与心跳；吸收 `LLM_AUTH_ERROR/LLM_RATE_LIMIT`；`stream:false` 保留为调试接口；`.env` 优先 `backend/.env`（兼容仓库根）；启动命令支持 `backend.app.main` | 前端按新事件名对接；Agent 按 `QaEvent` 三态接入 |

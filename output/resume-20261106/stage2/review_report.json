@@ -1,0 +1,52 @@
+﻿{
+  "passed": false,
+  "score": 86,
+  "dimensions": {
+    "design_token_compliance": {
+      "passed": false,
+      "score": 60,
+      "issues": [
+        "[DT-03] style 涓?padding-bottom 浣跨敤浜嗚８闂磋窛 \"0.2em\"锛岃鏇挎崲涓?var(--spacing-*)",
+        "[DT-03] style 涓?padding-left 浣跨敤浜嗚８闂磋窛 \"1.6em\"锛岃鏇挎崲涓?var(--spacing-*)",
+        "[DT-03] style 涓?padding 浣跨敤浜嗚８闂磋窛 \"0.45em 0.7em\"锛岃鏇挎崲涓?var(--spacing-*)",
+        "[DT-03] style 涓?padding 浣跨敤浜嗚８闂磋窛 \"0.5em 0.8em\"锛岃鏇挎崲涓?var(--spacing-*)"
+      ]
+    },
+    "structural_integrity": {
+      "passed": true,
+      "score": 100,
+      "issues": []
+    },
+    "typographic_quality": {
+      "passed": true,
+      "score": 80,
+      "issues": [
+        "[TQ-03] <h2> 鍚庣洿鎺ュ嚭鐜?<h3>锛屼腑闂存棤姝ｆ枃锛岃琛ュ厖绔犺妭瀵艰",
+        "[TQ-03] <h2> 鍚庣洿鎺ュ嚭鐜?<h3>锛屼腑闂存棤姝ｆ枃锛岃琛ュ厖绔犺妭瀵艰"
+      ]
+    },
+    "genre_fit": {
+      "passed": true,
+      "score": 100,
+      "issues": []
+    },
+    "decoration_usage": {
+      "passed": true,
+      "score": 100,
+      "issues": []
+    },
+    "security": {
+      "passed": true,
+      "score": 100,
+      "issues": []
+    }
+  },
+  "actionable_feedback": [
+    "[DT-03] style 涓?padding-bottom 浣跨敤浜嗚８闂磋窛 \"0.2em\"锛岃鏇挎崲涓?var(--spacing-*)",
+    "[DT-03] style 涓?padding-left 浣跨敤浜嗚８闂磋窛 \"1.6em\"锛岃鏇挎崲涓?var(--spacing-*)",
+    "[DT-03] style 涓?padding 浣跨敤浜嗚８闂磋窛 \"0.45em 0.7em\"锛岃鏇挎崲涓?var(--spacing-*)",
+    "[DT-03] style 涓?padding 浣跨敤浜嗚８闂磋窛 \"0.5em 0.8em\"锛岃鏇挎崲涓?var(--spacing-*)",
+    "[TQ-03] <h2> 鍚庣洿鎺ュ嚭鐜?<h3>锛屼腑闂存棤姝ｆ枃锛岃琛ュ厖绔犺妭瀵艰",
+    "[TQ-03] <h2> 鍚庣洿鎺ュ嚭鐜?<h3>锛屼腑闂存棤姝ｆ枃锛岃琛ュ厖绔犺妭瀵艰"
+  ]
+}

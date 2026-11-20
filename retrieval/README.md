@@ -64,7 +64,7 @@ search("年假", kb_dir=None)                     # 与省略等价
 两条硬规则（都踩过坑，见 [检查结果](../docs/给成员四-检查结果.md)）：
 
 1. **相对路径按仓库根目录解析，不依赖进程 cwd。**
-   后端是从 `backend/backend` 启动的；如果按 cwd 解析，`knowledge_base/sample`
+   后端是从 `backend` 启动的；如果按 cwd 解析，`knowledge_base/sample`
    会找不到，索引为空，表现是"服务正常但永远答'知识库中暂无相关信息'"。
 2. **目录不存在时打 WARNING，不静默返回空。**
    静默失败是这类 bug 最难排查的原因。

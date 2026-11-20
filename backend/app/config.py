@@ -16,14 +16,15 @@ from dotenv import load_dotenv
 
 from .providers import resolve
 
-#: 仓库根目录（backend/app/config.py 往上两级）。
-#: 按团队规范，.env 放在仓库根目录；也兼容在 backend/ 目录内本地放一份 .env 的开发习惯。
-REPO_ROOT = Path(__file__).resolve().parents[2]
+#: 后端根目录（backend/app/config.py 往上一级），.env 默认放在这里。
+BACKEND_ROOT = Path(__file__).resolve().parents[1]
+#: 仓库根目录；兼容把 .env 放在仓库根目录的开发习惯。
+REPO_ROOT = BACKEND_ROOT.parent
 
 
 def load_env_file() -> None:
-    """加载 .env：优先仓库根目录，其次当前工作目录，最后退回 python-dotenv 的默认搜索。"""
-    for candidate in (REPO_ROOT / ".env", Path.cwd() / ".env"):
+    """加载 .env：优先 backend/.env，其次仓库根目录，再次当前工作目录。"""
+    for candidate in (BACKEND_ROOT / ".env", REPO_ROOT / ".env", Path.cwd() / ".env"):
         if candidate.is_file():
             load_dotenv(candidate, override=False)
             return

@@ -1,0 +1,37 @@
+request_id: resume-20261106
+entry_type: full_pipeline
+created_at: 2026-11-06T13:05:00+08:00
+updated_at: 2026-11-06T13:05:00+08:00
+current_stage: 3
+user_query_summary: 求职实习简历（技术项目增强版）整合为 .docx
+output_docx_path: "C:\\Users\\MECHREVO\\Desktop\\Lonestar's Project\\lessons\\岗位实践\\exp2\\RAG_project\\求职实习简历-技术项目增强版.docx"
+output_docx_user_specified: true
+stage_chain: [1, 2, 3]
+stages:
+  stage_0:
+    status: completed
+    decision: full_pipeline（无文档 + 生成动词，内容用户已完整提供）
+  stage_1:
+    status: completed
+    completed_at: 2026-11-06T13:08:00+08:00
+    executor: doc-writer
+    output_path: stage1/final_draft.md
+    genre: general
+    expert_used: general-writer
+    route_tag: general_writing
+    critic_decision: null
+  stage_2:
+    status: completed
+    completed_at: 2026-11-06T13:20:00+08:00
+    executor: doc-formatter
+    route: html
+    html_sub: template
+    output_path: stage2/formatted-求职实习简历.html
+    output_format: html
+    template_used: base.html
+    skills_invoked: [design-token, doc-typeset, html-review]
+    html_review_attempts: 1
+  stage_3:
+    status: in_progress
+    started_at: 2026-11-06T13:20:00+08:00
+    executor: doc-converter
