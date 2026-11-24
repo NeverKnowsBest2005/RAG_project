@@ -29,7 +29,7 @@ FastAPI 服务，对外提供：
 | `app/routers/preferences.py` | 用户偏好 |
 | `app/config.py` | 新增 `UploadSettings`（数据目录、上传上限、后缀白名单） |
 | `app/main.py` | 挂 4 个路由、启动建表、`/health` 子状态 |
-| `tests/test_v2_platform.py` | 10 条路由测试 |
+| `tests/v2/test_api_documents.py` | 10 条路由测试 |
 
 ### 0.2 接口
 
