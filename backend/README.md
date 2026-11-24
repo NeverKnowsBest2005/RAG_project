@@ -1,10 +1,9 @@
-# RAG 问答后端服务（成员二：后端 API 与 LLM 接入）· v1.1 + v2 知识库入库
+# RAG 问答后端服务（成员二：后端 API 与 LLM 接入）· v1.1
 
-FastAPI 服务，对外提供：
+FastAPI 服务，对外提供两个接口：
 
 - `POST /api/chat` —— JSON 入参，支持 **SSE 流式**（正式）与 **一次性 JSON**（`stream:false`，调试用）；
-- `GET /health` —— 健康检查，联调/验收前先探活；
-- `POST/GET/DELETE /api/kb/documents`、`POST /api/kb/documents/{id}/reindex`、`GET /api/kb/stats` —— **v2 新增**：文档上传、入库状态、删除与重建索引（见 §2.1）。
+- `GET /health` —— 健康检查，联调/验收前先探活。
 
 对内提供统一的模型调用能力（`app/llm.py`），供 Agent 与 Function Calling 模块复用。
 
@@ -62,51 +61,21 @@ python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 服务暴露的接口：
 
 ```text
-POST http://localhost:8000/api/chat                  问答（SSE 流式）
-GET  http://localhost:8000/health                    健康检查
-POST http://localhost:8000/api/kb/documents          上传文档（v2）
-GET  http://localhost:8000/api/kb/documents          文档列表 + 状态（v2）
-GET  http://localhost:8000/api/kb/documents/{id}     单篇入库状态（v2）
-DELETE http://localhost:8000/api/kb/documents/{id}   删除文档与向量（v2）
+POST http://localhost:8000/api/chat                   问答（SSE 流式）
+GET  http://localhost:8000/health                     健康检查
+POST http://localhost:8000/api/kb/documents           上传文档（v2）
+GET  http://localhost:8000/api/kb/documents           列表 / 状态（v2）
+GET  http://localhost:8000/api/kb/documents/{id}      单篇状态（v2）
+DELETE http://localhost:8000/api/kb/documents/{id}    删除（v2）
 POST http://localhost:8000/api/kb/documents/{id}/reindex  重建索引（v2）
-GET  http://localhost:8000/api/kb/stats              知识库统计（v2）
+GET  http://localhost:8000/api/kb/stats               统计（v2）
 ```
+
+v2 入库链路：上传 → 校验 → 解析 → 切块 → embedding → Chroma，详见
+[`docs/成员二-第二版改动说明.md`](../docs/成员二-第二版改动说明.md)。
+批量导入：`python -m backend.scripts.ingest_kb --pattern "*.md"`。
 
 `/docs`、`/redoc`、`/openapi.json` 已关闭（访问返回 404），接口契约以 [`docs/api.md`](docs/api.md) 为准，调试用 `curl` 或 `scripts/smoke_test.sh`。
-
-## 2.1 知识库上传与入库（v2 新增）
-
-链路：**上传 → 校验 → 解析 → 可配置切块 → embedding → 写 Chroma → 状态可查**。
-
-```bash
-# 上传（默认异步，返回 202 + doc_id）
-curl -F "file=@knowledge_base/sample/04-考勤管理制度.md" \
-     "http://127.0.0.1:8000/api/kb/documents"
-# 轮询状态：pending → indexing → ready / failed
-curl "http://127.0.0.1:8000/api/kb/documents/<doc_id>"
-# 调试用同步模式（测试里就是这么调的）
-curl -F "file=@a.md" "http://127.0.0.1:8000/api/kb/documents?sync=true&overwrite=true"
-```
-
-批量导入示例知识库（成员三要验证检索时先跑这个）：
-
-```bash
-python -m backend.scripts.ingest_kb --pattern "*.md"
-```
-
-| 项目 | 说明 |
-|---|---|
-| 支持类型 | `.md` / `.txt` 必装可用；`.docx` 用标准库解析；`.pdf` 需装 `pypdf` |
-| 大小上限 | `KB_MAX_FILE_MB`，默认 20 MB |
-| 切块 | `KB_CHUNK_SIZE`（默认 500 字）/ `KB_CHUNK_OVERLAP`（默认 80 字） |
-| 向量库 | Chroma 持久化在 `data/kb/chroma`（已被 `.gitignore` 忽略） |
-| 原文 | 存 `data/kb/uploads`，`source_path` 指向它，保证引用可回查 |
-| 文档清单 | `data/kb/manifest.json`（原子写 + `.bak`） |
-| 向量化 | `KB_EMBEDDING_PROVIDER=openai` 走真实接口；没有密钥时自动回落 `hash`（**仅联调用，不是语义检索**） |
-
-详细信息：
-- 前端同学看 [`docs/给成员一-上传管理接口说明.md`](../docs/给成员一-上传管理接口说明.md)
-- 检索同学看 [`docs/给成员三-入库数据与Chroma约定.md`](../docs/给成员三-入库数据与Chroma约定.md)
 
 ## 3. 三种运行模式
 
@@ -193,24 +162,12 @@ RAG_project/
     │   ├── llm.py            # 模型调用（真实 / Mock 分流）
     │   ├── mock_llm.py       # 同协议模拟流（示例引用）
     │   ├── agent_bridge.py   # 成员五 Agent 的挂载点（run_qa）
-    │   ├── main.py           # HTTP 层：路由 / SSE / 心跳 / 断连感知 / /health
-    │   └── kb/               # 【v2】知识库入库（成员二）
-    │       ├── config.py     # KB_* 配置
-    │       ├── safety.py     # 文件名清洗 / 路径穿越防护 / 大小与类型校验
-    │       ├── parser.py     # md / txt / docx / pdf → 纯文本
-    │       ├── chunker.py    # 可配置切块 + 行号 + 稳定 chunk_id
-    │       ├── embedding.py  # OpenAI 兼容 /embeddings + 离线 hash 兜底
-    │       ├── vectorstore.py# Chroma 写入 / 删除
-    │       ├── store.py      # manifest.json（原子写）+ 上传文件
-    │       ├── pipeline.py   # 编排与状态机
-    │       └── router.py     # HTTP 接口
+    │   └── main.py           # HTTP 层：路由 / SSE / 心跳 / 断连感知 / /health
     ├── docs/
     │   ├── handover.md       # 【对接开发文档】前端 / Function Calling / Agent 按此开工
     │   └── api.md            # 接口字段字典（事件、引用、错误码、读流代码）
-    ├── scripts/
-    │   ├── smoke_test.sh     # 冒烟脚本
-    │   └── ingest_kb.py      # 【v2】批量导入知识库目录
-    └── tests/                # pytest 用例（含 test_kb_ingest.py）
+    ├── scripts/smoke_test.sh # 冒烟脚本
+    └── tests/                # pytest 用例
 ```
 
 **给别人看哪一份？**
