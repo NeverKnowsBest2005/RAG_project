@@ -9,7 +9,7 @@ FastAPI 服务，对外提供两个接口：
 
 **核心特性**：没有配置大模型密钥也能直接启动，接口协议与真实模式完全一致（自动走 Mock），因此前端可以立刻联调，不必等密钥到位。
 
-> 契约版本：**v1.1**。全组契约以成员六 `docs/接口规范.md` 为准，本仓库字段字典与联调说明见 [`docs/api.md`](docs/api.md) / [`docs/handover.md`](docs/handover.md)。
+> 契约版本：**v1.1**。全组契约以成员六 `docs/接口规范.md` 为准，字段、事件与错误码以 [`docs/接口规范.md`](../docs/接口规范.md) 为准。
 
 ---
 
@@ -75,7 +75,7 @@ v2 入库链路：上传 → 校验 → 解析 → 切块 → embedding → Chro
 [`docs/成员二-第二版改动说明.md`](../docs/成员二-第二版改动说明.md)。
 批量导入：`python -m backend.scripts.ingest_kb --pattern "*.md"`。
 
-`/docs`、`/redoc`、`/openapi.json` 已关闭（访问返回 404），接口契约以 [`docs/api.md`](docs/api.md) 为准，调试用 `curl` 或 `scripts/smoke_test.sh`。
+`/docs`、`/redoc`、`/openapi.json` 已关闭（访问返回 404），接口契约以 [`docs/接口规范.md`](../docs/接口规范.md) 为准，调试用 `curl` 或 `scripts/smoke_test.sh`。
 
 ## 3. 三种运行模式
 
@@ -163,17 +163,9 @@ RAG_project/
     │   ├── mock_llm.py       # 同协议模拟流（示例引用）
     │   ├── agent_bridge.py   # 成员五 Agent 的挂载点（run_qa）
     │   └── main.py           # HTTP 层：路由 / SSE / 心跳 / 断连感知 / /health
-    ├── docs/
-    │   ├── handover.md       # 【对接开发文档】前端 / Function Calling / Agent 按此开工
-    │   └── api.md            # 接口字段字典（事件、引用、错误码、读流代码）
     ├── scripts/smoke_test.sh # 冒烟脚本
     └── tests/                # pytest 用例
 ```
-
-**给别人看哪一份？**
-
-- 前端、Agent 要开工 → 发 [`docs/handover.md`](docs/handover.md)（作业单：要做什么、必须遵守什么、什么时候联调）
-- 要查字段、事件、错误码细节 → 发 [`docs/api.md`](docs/api.md)（字段字典）
 
 ## 7. 常见问题
 
@@ -184,7 +176,7 @@ RAG_project/
 99% 是代理或中间件缓冲。后端已设置 `X-Accel-Buffering: no`，若前面还有 Nginx，需在对应 location 加 `proxy_buffering off;`。本地直连不会有这个问题。
 
 **Q3：前端用 `EventSource` 调不通**
-`EventSource` 只支持 GET，无法发送 POST JSON。必须用 `fetch` + `response.body.getReader()` 手动读流（别忘了跳过 `: ping` 心跳注释帧），完整示例见 `docs/api.md`。
+`EventSource` 只支持 GET，无法发送 POST JSON。必须用 `fetch` + `response.body.getReader()` 手动读流（别忘了跳过 `: ping` 心跳注释帧）。
 
 **Q4：端口被占用**
 `--port 8001` 启动即可；用 `python -m backend.app.main` 方式启动时会读 `.env` 的 `APP_PORT`。
@@ -199,7 +191,7 @@ RAG_project/
 多半是心跳注释帧没跳过：以 `:` 开头的行直接忽略（不是 `event:` 也不是 `data:`）。
 
 **Q8：引用卡片是空的**
-确认后端发了 `citation` 事件（参考 `docs/api.md` §2.2）；Mock 模式会发 2 条示例引用，真实模式要等 Agent/检索接入。
+确认后端发了 `citation` 事件（参考 `docs/接口规范.md` §4）；Mock 模式会发 2 条示例引用，真实模式要等 Agent/检索接入。
 
 ## 8. 职责边界
 
