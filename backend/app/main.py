@@ -42,6 +42,8 @@ from .config import (
     get_settings,
 )
 from .errors import ErrorCode, LLMError, register_exception_handlers
+from .kb.router import register_kb_error_handler
+from .kb.router import router as kb_router
 from .llm import aclose_client, init_client
 from .schemas import CONTRACT_VERSION, ChatRequest, ChatResponse, CitationRef
 from .sse import HEARTBEAT_INTERVAL_SEC, sse_event, with_heartbeat
@@ -112,16 +114,26 @@ app.add_middleware(
     allow_headers=["*"],
 )
 register_exception_handlers(app)
+# v2：知识库上传/入库接口（成员二）。错误体与问答接口同构，前端一套解析逻辑。
+register_kb_error_handler(app)
+app.include_router(kb_router)
 
 
 def _kb_loaded() -> bool:
     """知识库是否已加载。
 
-    成员四的检索模块接入前：
     - Mock 模式有内置示例知识，视为已加载（前端联调不受影响）；
-    - 真实模式没有索引，如实返回 False。
+    - 真实模式看 v2 入库模块里是否有 `ready` 文档（上传并入库成功后为 True）。
     """
-    return bool(get_settings().is_mock)
+    if get_settings().is_mock:
+        return True
+    try:
+        from .kb.store import KBStore
+
+        return KBStore().counts().get("ready", 0) > 0
+    except Exception:  # noqa: BLE001 - 健康检查不允许因为磁盘问题 500
+        logger.warning("读取知识库状态失败，kb_loaded 记为 False", exc_info=True)
+        return False
 
 
 def _llm_reachable() -> bool:
