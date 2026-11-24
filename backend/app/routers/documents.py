@@ -11,7 +11,7 @@ from typing import Any
 from fastapi import APIRouter, File, Query, UploadFile
 from fastapi.responses import JSONResponse
 
-from ..config import get_upload_settings
+from ..config import REPO_ROOT, get_upload_settings
 from ..db import (
     create_document_with_job,
     find_by_sha,
@@ -155,7 +155,11 @@ async def upload_document(
             "created_at": stamp,
             "updated_at": stamp,
         }
-        create_document_with_job(document, job)
+        try:
+            file_path = target.resolve().relative_to(REPO_ROOT).as_posix()
+        except ValueError:
+            file_path = str(target)
+        create_document_with_job(document, job, file_path)
         return JSONResponse(status_code=202, content=_payload(document, job))
 
     except OverflowError:

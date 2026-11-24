@@ -7,7 +7,7 @@ from typing import Any, Iterator
 
 from .config import get_upload_settings
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -34,6 +34,19 @@ CREATE TABLE IF NOT EXISTS documents (
 );
 
 CREATE INDEX IF NOT EXISTS idx_documents_dedupe ON documents (kb_id, sha256);
+CREATE INDEX IF NOT EXISTS idx_documents_status ON documents (status, updated_at);
+
+CREATE TABLE IF NOT EXISTS document_versions (
+    doc_id      TEXT NOT NULL,
+    version     INTEGER NOT NULL,
+    sha256      TEXT NOT NULL,
+    size_bytes  INTEGER NOT NULL,
+    chunk_count INTEGER NOT NULL DEFAULT 0,
+    status      TEXT NOT NULL DEFAULT 'active',
+    file_path   TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (doc_id, version)
+);
 
 CREATE TABLE IF NOT EXISTS ingest_jobs (
     job_id        TEXT PRIMARY KEY,
@@ -48,7 +61,39 @@ CREATE TABLE IF NOT EXISTS ingest_jobs (
     updated_at    TEXT NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_jobs_doc ON ingest_jobs (doc_id);
+CREATE INDEX IF NOT EXISTS idx_jobs_doc ON ingest_jobs (doc_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_jobs_status ON ingest_jobs (status, updated_at);
+
+CREATE TABLE IF NOT EXISTS sessions (
+    session_id TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL,
+    title      TEXT NOT NULL DEFAULT '',
+    status     TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions (user_id, updated_at);
+
+CREATE TABLE IF NOT EXISTS messages (
+    message_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL,
+    role       TEXT NOT NULL,
+    content    TEXT NOT NULL,
+    refs_json  TEXT,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_messages_session ON messages (session_id, created_at);
+
+CREATE TABLE IF NOT EXISTS preferences (
+    user_id    TEXT NOT NULL,
+    key        TEXT NOT NULL,
+    value      TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, key)
+);
 """
 
 
@@ -119,7 +164,9 @@ def get_latest_job(doc_id: str) -> dict[str, Any] | None:
     return _row_to_dict(row)
 
 
-def create_document_with_job(document: dict[str, Any], job: dict[str, Any]) -> None:
+def create_document_with_job(
+    document: dict[str, Any], job: dict[str, Any], file_path: str
+) -> None:
     with connect() as conn:
         conn.execute(
             "INSERT INTO documents (doc_id, kb_id, doc_name, mime, size_bytes, sha256, version, "
@@ -127,6 +174,13 @@ def create_document_with_job(document: dict[str, Any], job: dict[str, Any]) -> N
             "VALUES (:doc_id, :kb_id, :doc_name, :mime, :size_bytes, :sha256, :version, :status, "
             ":chunk_count, :embedding_model, :error_code, :error_message, :created_at, :updated_at)",
             document,
+        )
+        conn.execute(
+            "INSERT INTO document_versions (doc_id, version, sha256, size_bytes, chunk_count, "
+            "status, file_path, created_at) "
+            "VALUES (:doc_id, :version, :sha256, :size_bytes, :chunk_count, 'active', :file_path, "
+            ":created_at)",
+            {**document, "file_path": file_path},
         )
         conn.execute(
             "INSERT INTO ingest_jobs (job_id, doc_id, status, stage, progress, attempts, "

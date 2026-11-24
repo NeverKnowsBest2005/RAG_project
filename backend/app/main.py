@@ -44,6 +44,7 @@ from .config import (
 from .db import init_db
 from .errors import ErrorCode, LLMError, register_exception_handlers
 from .routers.documents import router as documents_router
+from .routers.jobs import router as jobs_router
 from .llm import aclose_client, init_client
 from .schemas import CONTRACT_VERSION, ChatRequest, ChatResponse, CitationRef
 from .sse import HEARTBEAT_INTERVAL_SEC, sse_event, with_heartbeat
@@ -116,6 +117,7 @@ app.add_middleware(
 )
 register_exception_handlers(app)
 app.include_router(documents_router)
+app.include_router(jobs_router)
 
 
 def _kb_loaded() -> bool:
