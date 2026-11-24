@@ -10,14 +10,8 @@ uvicorn[standard]>=0.27,<1.0
 pydantic>=2.5,<3.0
 httpx>=0.27,<1.0
 python-dotenv>=1.0,<2.0
-
-# --- v2 知识库入库（成员二）---
-# multipart/form-data 上传接口必需，缺了 FastAPI 会直接报 "python-multipart is not installed"
+# v2 上传接口（multipart/form-data）必需
 python-multipart>=0.0.9,<0.1
-# 本地持久化向量库
-chromadb>=0.5,<2.0
-# PDF 解析（可选）：不需要 PDF 可以不装，此时上传 .pdf 会返回「未安装解析依赖」
-pypdf>=4.0,<7.0
 
 # --- 测试依赖（不需要跑测试时可以忽略）---
 pytest>=8.0,<9.0

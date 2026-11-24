@@ -41,9 +41,9 @@ from .config import (
     describe_effective_config,
     get_settings,
 )
+from .db import init_db
 from .errors import ErrorCode, LLMError, register_exception_handlers
-from .kb.router import register_kb_error_handler
-from .kb.router import router as kb_router
+from .routers.documents import router as documents_router
 from .llm import aclose_client, init_client
 from .schemas import CONTRACT_VERSION, ChatRequest, ChatResponse, CitationRef
 from .sse import HEARTBEAT_INTERVAL_SEC, sse_event, with_heartbeat
@@ -87,6 +87,7 @@ async def lifespan(app: FastAPI):
     )
     _print_banner(settings)
 
+    init_db()
     await init_client()
     try:
         yield
@@ -114,20 +115,17 @@ app.add_middleware(
     allow_headers=["*"],
 )
 register_exception_handlers(app)
-register_kb_error_handler(app)
-app.include_router(kb_router)
+app.include_router(documents_router)
 
 
 def _kb_loaded() -> bool:
-    if get_settings().is_mock:
-        return True
-    try:
-        from .kb.store import KBStore
+    """知识库是否已加载。
 
-        return KBStore().counts().get("ready", 0) > 0
-    except Exception:  # noqa: BLE001
-        logger.warning("读取知识库状态失败，kb_loaded 记为 False", exc_info=True)
-        return False
+    成员四的检索模块接入前：
+    - Mock 模式有内置示例知识，视为已加载（前端联调不受影响）；
+    - 真实模式没有索引，如实返回 False。
+    """
+    return bool(get_settings().is_mock)
 
 
 def _llm_reachable() -> bool:
