@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from ..db import delete_preference, init_db, list_preferences, upsert_preference
-from ...errors import error_body
+from ..errors import error_body
 
 router = APIRouter(prefix="/api/users", tags=["preferences"])
 

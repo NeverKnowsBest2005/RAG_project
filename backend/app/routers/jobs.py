@@ -6,7 +6,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from ..db import get_job, init_db
-from ...errors import error_body
+from ..errors import error_body
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 

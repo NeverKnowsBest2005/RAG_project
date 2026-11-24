@@ -15,7 +15,7 @@ from ..db import (
     rename_session,
     soft_delete_session,
 )
-from ...errors import error_body
+from ..errors import error_body
 
 router = APIRouter(prefix="/api/sessions", tags=["sessions"])
 

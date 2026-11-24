@@ -41,12 +41,12 @@ from .config import (
     describe_effective_config,
     get_settings,
 )
-from .platform.db import document_counts, init_db
+from .db import document_counts, init_db
 from .errors import ErrorCode, LLMError, register_exception_handlers
-from .platform.routers.documents import router as documents_router
-from .platform.routers.jobs import router as jobs_router
-from .platform.routers.preferences import router as preferences_router
-from .platform.routers.sessions import router as sessions_router
+from .routers.documents import router as documents_router
+from .routers.jobs import router as jobs_router
+from .routers.preferences import router as preferences_router
+from .routers.sessions import router as sessions_router
 from .llm import aclose_client, init_client
 from .schemas import CONTRACT_VERSION, ChatRequest, ChatResponse, CitationRef
 from .sse import HEARTBEAT_INTERVAL_SEC, sse_event, with_heartbeat

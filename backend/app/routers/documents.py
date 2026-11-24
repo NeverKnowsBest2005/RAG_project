@@ -13,7 +13,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, File, Query, UploadFile
 from fastapi.responses import FileResponse, JSONResponse, Response
 
-from ...config import REPO_ROOT, get_upload_settings
+from ..config import REPO_ROOT, get_upload_settings
 from ..db import (
     create_document_with_job,
     create_job,
@@ -26,7 +26,7 @@ from ..db import (
     soft_delete_document,
     update_document,
 )
-from ...errors import error_body
+from ..errors import error_body
 
 router = APIRouter(prefix="/api/documents", tags=["documents"])
 

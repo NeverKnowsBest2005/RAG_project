@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import Any, Iterator
 
-from ..config import get_upload_settings
+from .config import get_upload_settings
 
 SCHEMA_VERSION = 2
 
