@@ -41,10 +41,12 @@ from .config import (
     describe_effective_config,
     get_settings,
 )
-from .db import init_db
+from .db import document_counts, init_db
 from .errors import ErrorCode, LLMError, register_exception_handlers
 from .routers.documents import router as documents_router
 from .routers.jobs import router as jobs_router
+from .routers.preferences import router as preferences_router
+from .routers.sessions import router as sessions_router
 from .llm import aclose_client, init_client
 from .schemas import CONTRACT_VERSION, ChatRequest, ChatResponse, CitationRef
 from .sse import HEARTBEAT_INTERVAL_SEC, sse_event, with_heartbeat
@@ -118,6 +120,8 @@ app.add_middleware(
 register_exception_handlers(app)
 app.include_router(documents_router)
 app.include_router(jobs_router)
+app.include_router(sessions_router)
+app.include_router(preferences_router)
 
 
 def _kb_loaded() -> bool:
@@ -141,12 +145,26 @@ def _llm_reachable() -> bool:
 @app.get("/health", summary="健康检查（契约 v1.1 §12）")
 async def health() -> dict:
     settings = get_settings()
+
+    database = "ok"
+    documents = {"total": 0, "ready": 0, "processing": 0, "failed": 0}
+    try:
+        init_db()
+        documents = document_counts()
+    except Exception:  # noqa: BLE001
+        logger.exception("健康检查读取数据库失败")
+        database = "error"
+
     return {
-        "status": "ok",
+        "status": "ok" if database == "ok" else "degraded",
         "contract_version": CONTRACT_VERSION,
         "kb_loaded": _kb_loaded(),
         "llm_reachable": _llm_reachable(),
         "mode": settings.mode,
+        "database": database,
+        "vector_store": "disabled",
+        "mcp": "disabled",
+        "documents": documents,
     }
 
 
