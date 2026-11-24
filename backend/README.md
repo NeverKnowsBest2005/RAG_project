@@ -9,7 +9,7 @@ FastAPI 服务，对外提供两个接口：
 
 **核心特性**：没有配置大模型密钥也能直接启动，接口协议与真实模式完全一致（自动走 Mock），因此前端可以立刻联调，不必等密钥到位。
 
-> 契约版本：**v1.1**。全组契约以成员六 `docs/接口规范.md` 为准，本仓库字段字典与联调说明见 [`docs/api.md`](docs/api.md) / [`docs/handover.md`](docs/handover.md)。
+> 契约版本：**v1.1**；接口字段与事件以组内《接口规范》为准。第二版平台层改动见根目录 [`成员二-改动说明.md`](../成员二-改动说明.md)。
 
 ---
 
@@ -66,7 +66,7 @@ GET  http://localhost:8000/health         健康检查
 POST http://localhost:8000/api/documents  上传文档（v2，返回 202 / 去重 200）
 ```
 
-`/docs`、`/redoc`、`/openapi.json` 已关闭（访问返回 404），接口契约以 [`docs/api.md`](docs/api.md) 为准，调试用 `curl` 或 `scripts/smoke_test.sh`。
+`/docs`、`/redoc`、`/openapi.json` 已关闭（访问返回 404），接口契约以组内《接口规范》为准，调试用 `curl` 或 `scripts/smoke_test.sh`。
 
 ## 3. 三种运行模式
 
@@ -153,18 +153,15 @@ RAG_project/
     │   ├── llm.py            # 模型调用（真实 / Mock 分流）
     │   ├── mock_llm.py       # 同协议模拟流（示例引用）
     │   ├── agent_bridge.py   # 成员五 Agent 的挂载点（run_qa）
-    │   └── main.py           # HTTP 层：路由 / SSE / 心跳 / 断连感知 / /health
-    ├── docs/
-    │   ├── handover.md       # 【对接开发文档】前端 / Function Calling / Agent 按此开工
-    │   └── api.md            # 接口字段字典（事件、引用、错误码、读流代码）
+    │   ├── main.py           # HTTP 层：路由 / SSE / 心跳 / 断连感知 / /health
+    │   └── platform/         # 【v2】成员二：平台层代码
+    │       ├── db.py         # SQLite：文档/版本/任务/会话/消息/偏好
+    │       └── routers/      # documents / jobs / sessions / preferences
     ├── scripts/smoke_test.sh # 冒烟脚本
     └── tests/                # pytest 用例
 ```
 
-**给别人看哪一份？**
-
-- 前端、Agent 要开工 → 发 [`docs/handover.md`](docs/handover.md)（作业单：要做什么、必须遵守什么、什么时候联调）
-- 要查字段、事件、错误码细节 → 发 [`docs/api.md`](docs/api.md)（字段字典）
+第二版平台层的接口清单、配置与测试方式，见根目录 [`成员二-改动说明.md`](../成员二-改动说明.md)。
 
 ## 7. 常见问题
 
@@ -175,7 +172,7 @@ RAG_project/
 99% 是代理或中间件缓冲。后端已设置 `X-Accel-Buffering: no`，若前面还有 Nginx，需在对应 location 加 `proxy_buffering off;`。本地直连不会有这个问题。
 
 **Q3：前端用 `EventSource` 调不通**
-`EventSource` 只支持 GET，无法发送 POST JSON。必须用 `fetch` + `response.body.getReader()` 手动读流（别忘了跳过 `: ping` 心跳注释帧），完整示例见 `docs/api.md`。
+`EventSource` 只支持 GET，无法发送 POST JSON。必须用 `fetch` + `response.body.getReader()` 手动读流（别忘了跳过 `: ping` 心跳注释帧），完整示例见 `frontend/src/api/protocol.ts`。
 
 **Q4：端口被占用**
 `--port 8001` 启动即可；用 `python -m backend.app.main` 方式启动时会读 `.env` 的 `APP_PORT`。
