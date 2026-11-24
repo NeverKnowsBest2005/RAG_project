@@ -189,3 +189,92 @@ def create_document_with_job(
             ":error_code, :error_message, :created_at, :updated_at)",
             job,
         )
+
+
+def list_documents(
+    *,
+    kb_id: str | None = None,
+    status: str | None = None,
+    q: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> tuple[list[dict[str, Any]], int]:
+    where: list[str] = []
+    params: list[Any] = []
+
+    if status == "deleted":
+        where.append("deleted_at IS NOT NULL")
+    else:
+        where.append("deleted_at IS NULL")
+        if status:
+            where.append("status = ?")
+            params.append(status)
+    if kb_id:
+        where.append("kb_id = ?")
+        params.append(kb_id)
+    if q:
+        where.append("(doc_name LIKE ? OR doc_id LIKE ?)")
+        params.extend([f"%{q}%", f"%{q}%"])
+
+    clause = " AND ".join(where)
+    with connect() as conn:
+        total = conn.execute(f"SELECT COUNT(*) FROM documents WHERE {clause}", params).fetchone()[0]
+        rows = conn.execute(
+            f"SELECT * FROM documents WHERE {clause} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        ).fetchall()
+    return [dict(row) for row in rows], int(total)
+
+
+def soft_delete_document(doc_id: str) -> dict[str, Any] | None:
+    stamp = now_iso()
+    with connect() as conn:
+        cur = conn.execute(
+            "UPDATE documents SET status = 'deleted', deleted_at = ?, updated_at = ? "
+            "WHERE doc_id = ? AND deleted_at IS NULL",
+            (stamp, stamp, doc_id),
+        )
+        if cur.rowcount == 0:
+            return None
+        row = conn.execute("SELECT * FROM documents WHERE doc_id = ?", (doc_id,)).fetchone()
+    return _row_to_dict(row)
+
+
+def update_document(doc_id: str, **fields: Any) -> dict[str, Any] | None:
+    if not fields:
+        return get_document(doc_id)
+    fields["updated_at"] = now_iso()
+    assignments = ", ".join(f"{key} = :{key}" for key in fields)
+    with connect() as conn:
+        conn.execute(
+            f"UPDATE documents SET {assignments} WHERE doc_id = :doc_id",
+            {**fields, "doc_id": doc_id},
+        )
+        row = conn.execute("SELECT * FROM documents WHERE doc_id = ?", (doc_id,)).fetchone()
+    return _row_to_dict(row)
+
+
+def create_job(doc_id: str, *, stage: str, status: str = "queued", progress: int = 0) -> dict[str, Any]:
+    import uuid
+
+    stamp = now_iso()
+    job = {
+        "job_id": f"job_{uuid.uuid4().hex[:10].upper()}",
+        "doc_id": doc_id,
+        "status": status,
+        "stage": stage,
+        "progress": progress,
+        "attempts": 0,
+        "error_code": None,
+        "error_message": None,
+        "created_at": stamp,
+        "updated_at": stamp,
+    }
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO ingest_jobs (job_id, doc_id, status, stage, progress, attempts, "
+            "error_code, error_message, created_at, updated_at) VALUES (:job_id, :doc_id, "
+            ":status, :stage, :progress, :attempts, :error_code, :error_message, :created_at, :updated_at)",
+            job,
+        )
+    return job

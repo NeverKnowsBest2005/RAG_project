@@ -8,16 +8,23 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from urllib.parse import quote
+
 from fastapi import APIRouter, File, Query, UploadFile
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 
 from ..config import REPO_ROOT, get_upload_settings
 from ..db import (
     create_document_with_job,
+    create_job,
     find_by_sha,
+    get_document,
     get_latest_job,
     init_db,
+    list_documents,
     now_iso,
+    soft_delete_document,
+    update_document,
 )
 from ..errors import error_body
 
@@ -173,3 +180,176 @@ async def upload_document(
                     os.unlink(leftover)
             except OSError:
                 pass
+
+
+TEXT_SUFFIXES = {".md", ".txt", ".html", ".htm"}
+CONTEXT_LINES = 8
+MAX_WINDOW_LINES = 200
+
+
+def _doc_or_404(doc_id: str) -> dict[str, Any] | JSONResponse:
+    init_db()
+    document = get_document(doc_id)
+    if document is None or document["deleted_at"]:
+        return _error(404, "DOC_NOT_FOUND", "文档不存在或已删除")
+    return document
+
+
+def _list_item(document: dict[str, Any]) -> dict[str, Any]:
+    return _payload(document, get_latest_job(document["doc_id"]))
+
+
+@router.get("")
+async def list_documents_api(
+    kb_id: str | None = Query(None, max_length=64),
+    status: str | None = Query(None, max_length=16),
+    q: str | None = Query(None, max_length=100),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+) -> JSONResponse:
+    init_db()
+    items, total = list_documents(kb_id=kb_id, status=status, q=q, limit=limit, offset=offset)
+    return JSONResponse(
+        status_code=200,
+        content={
+            "items": [_list_item(item) for item in items],
+            "total": total,
+            "limit": limit,
+            "offset": offset,
+        },
+    )
+
+
+@router.get("/{doc_id}")
+async def get_document_api(doc_id: str) -> JSONResponse:
+    document = _doc_or_404(doc_id)
+    if isinstance(document, JSONResponse):
+        return document
+    job = get_latest_job(doc_id)
+    payload = _payload(document, job)
+    if job is not None:
+        payload["job"] = {
+            "job_id": job["job_id"],
+            "stage": job["stage"],
+            "progress": job["progress"],
+            "status": job["status"],
+            "attempts": job["attempts"],
+            "error": (
+                {"code": job["error_code"], "message": job["error_message"]}
+                if job["error_code"]
+                else None
+            ),
+        }
+    return JSONResponse(status_code=200, content=payload)
+
+
+@router.delete("/{doc_id}", status_code=202)
+async def delete_document_api(doc_id: str) -> JSONResponse:
+    document = _doc_or_404(doc_id)
+    if isinstance(document, JSONResponse):
+        return document
+
+    deleted = soft_delete_document(doc_id)
+    if deleted is None:
+        return _error(404, "DOC_NOT_FOUND", "文档不存在或已删除")
+
+    settings = get_upload_settings()
+    for path in settings.upload_dir.glob(f"{doc_id}/original.*"):
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+    job = create_job(doc_id, stage="deleted", status="ready", progress=100)
+    return JSONResponse(
+        status_code=202,
+        content={"doc_id": doc_id, "status": "deleted", "job_id": job["job_id"]},
+    )
+
+
+@router.post("/{doc_id}/reindex", status_code=202)
+async def reindex_document_api(doc_id: str) -> JSONResponse:
+    document = _doc_or_404(doc_id)
+    if isinstance(document, JSONResponse):
+        return document
+    if not list(get_upload_settings().upload_dir.glob(f"{doc_id}/original.*")):
+        return _error(404, "DOC_NOT_FOUND", "原文不存在，请重新上传")
+
+    update_document(doc_id, status="queued", error_code=None, error_message=None)
+    job = create_job(doc_id, stage="queued")
+    return JSONResponse(
+        status_code=202,
+        content={"doc_id": doc_id, "status": "queued", "job_id": job["job_id"]},
+    )
+
+
+@router.get("/{doc_id}/content")
+async def get_document_content(
+    doc_id: str,
+    around_line: int | None = Query(None, ge=1),
+    page: int | None = Query(None, ge=1),
+) -> JSONResponse:
+    document = _doc_or_404(doc_id)
+    if isinstance(document, JSONResponse):
+        return document
+
+    settings = get_upload_settings()
+    matches = list(settings.upload_dir.glob(f"{doc_id}/original.*"))
+    if not matches:
+        return _error(404, "DOC_NOT_FOUND", "原文已不存在")
+
+    path = matches[0]
+    if path.suffix.lower() not in TEXT_SUFFIXES:
+        return _error(
+            415,
+            "UNSUPPORTED_FILE_TYPE",
+            "该格式的文本提取由成员四的解析模块提供，当前只支持 md/txt/html",
+        )
+    if page is not None:
+        return _error(400, "INVALID_PARAMS", "page 只对 PDF 有效，当前请使用 around_line")
+
+    text = path.read_bytes().decode("utf-8-sig", errors="replace")
+    lines = text.splitlines()
+    total = len(lines)
+
+    if around_line is None:
+        start, end = 1, min(total, MAX_WINDOW_LINES)
+    else:
+        start = max(1, around_line - CONTEXT_LINES)
+        end = min(total, around_line + CONTEXT_LINES)
+        if end - start + 1 > MAX_WINDOW_LINES:
+            end = start + MAX_WINDOW_LINES - 1
+
+    snippet = "\n".join(lines[start - 1 : end])
+    return JSONResponse(
+        status_code=200,
+        content={
+            "doc_id": doc_id,
+            "doc_name": document["doc_name"],
+            "start_line": start,
+            "end_line": end,
+            "total_lines": total,
+            "truncated": end < total,
+            "text": snippet,
+        },
+    )
+
+
+@router.get("/{doc_id}/file")
+async def get_document_file(doc_id: str) -> Response:
+    document = _doc_or_404(doc_id)
+    if isinstance(document, JSONResponse):
+        return document
+
+    settings = get_upload_settings()
+    matches = list(settings.upload_dir.glob(f"{doc_id}/original.*"))
+    if not matches:
+        return _error(404, "DOC_NOT_FOUND", "原文已不存在")
+
+    path = matches[0]
+    filename = quote(document["doc_name"])
+    return FileResponse(
+        path,
+        media_type=document["mime"] or "application/octet-stream",
+        headers={"Content-Disposition": f"inline; filename*=UTF-8''{filename}"},
+    )
