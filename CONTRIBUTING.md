@@ -35,7 +35,7 @@ RAG_project/
 │   │   ├── providers.py       # 供应商预设
 │   │   ├── agent_bridge.py    # Agent 挂载点
 │   │   └── agent_mock_llm.py  # 无密钥时的 Agent 模型替身
-│   ├── docs/                  # handover.md / api.md
+│   ├── docs/                  # 契约与联调文档
 │   ├── scripts/               # smoke_test.sh
 │   ├── tests/                 # 后端 pytest 用例
 │   └── README.md              # 后端启动 / 接口 / 测试说明

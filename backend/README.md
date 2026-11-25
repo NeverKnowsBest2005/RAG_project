@@ -1,15 +1,80 @@
-# RAG 问答后端服务（成员二：后端 API 与 LLM 接入）· v1.1
+# RAG 问答后端服务（成员二：后端 API 与 LLM 接入）· v1.1 + v2 平台层
 
-FastAPI 服务，对外提供两个接口：
+FastAPI 服务，对外提供：
 
 - `POST /api/chat` —— JSON 入参，支持 **SSE 流式**（正式）与 **一次性 JSON**（`stream:false`，调试用）；
-- `GET /health` —— 健康检查，联调/验收前先探活。
+- `GET /health` —— 健康检查（v2 起含 database / vector_store / mcp / documents 子状态）；
+- **v2 平台层** —— `/api/documents`、`/api/jobs`、`/api/sessions`、`/api/users/{user_id}/preferences`，见下文第 0 节。
 
 对内提供统一的模型调用能力（`app/llm.py`），供 Agent 与 Function Calling 模块复用。
 
 **核心特性**：没有配置大模型密钥也能直接启动，接口协议与真实模式完全一致（自动走 Mock），因此前端可以立刻联调，不必等密钥到位。
 
 > 契约版本：**v1.1**。全组契约以成员六 `docs/接口规范.md` 为准，本仓库字段字典与联调说明见 [`docs/api.md`](docs/api.md) / [`docs/handover.md`](docs/handover.md)。
+
+---
+
+## 0. 第二版新增：平台层
+
+在原有问答链路之外，新增文档上传与管理、入库任务记录、会话、偏好四组能力。解析、分块、向量化由其他模块负责，本节不涉及。
+
+### 0.1 代码位置
+
+| 路径 | 作用 |
+|---|---|
+| `app/db.py` | SQLite `data/app.db`：建表与文档/版本/任务/会话/消息/偏好读写 |
+| `app/routers/documents.py` | 上传、列表、详情、删除、重建、内容、原文件 |
+| `app/routers/jobs.py` | 入库任务查询 |
+| `app/routers/sessions.py` | 会话与消息 |
+| `app/routers/preferences.py` | 用户偏好 |
+| `app/config.py` | 新增 `UploadSettings`（数据目录、上传上限、后缀白名单） |
+| `app/main.py` | 挂 4 个路由、启动建表、`/health` 子状态 |
+| `tests/v2/test_api_documents.py` | 10 条路由测试 |
+
+### 0.2 接口
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| POST | `/api/documents` | 上传，202；同 `kb_id` 内容重复返回 200 |
+| GET | `/api/documents` | 列表：`kb_id / status / q / limit / offset` |
+| GET | `/api/documents/{doc_id}` | 详情 + 最新任务 |
+| DELETE | `/api/documents/{doc_id}` | 软删 + 删原文，202 |
+| POST | `/api/documents/{doc_id}/reindex` | 重置状态并新建任务，202 |
+| GET | `/api/documents/{doc_id}/content` | 按 `around_line` 返回上下文（前后 8 行，上限 200 行） |
+| GET | `/api/documents/{doc_id}/file` | 原文件内联预览 |
+| GET | `/api/jobs/{job_id}` | 任务阶段、进度、重试次数、错误 |
+| GET / POST | `/api/sessions` | 会话列表 / 新建 |
+| PATCH / DELETE | `/api/sessions/{session_id}` | 重命名 / 软删 |
+| GET | `/api/sessions/{session_id}/messages` | 消息分页 |
+| GET | `/api/users/{user_id}/preferences` | 偏好列表 |
+| PUT / DELETE | `/api/users/{user_id}/preferences/{key}` | 写入 / 删除 |
+
+身份用请求头 `X-User-Id`，缺省 `demo-user`（非鉴权边界）。错误体统一 `{"error": {"code", "message"}}`；偏好 key 白名单：`answer_style`、`format`、`language`、`detail_level`、`department`，值长度 ≤ 200。
+
+### 0.3 数据表与文件
+
+`data/app.db`（SQLite，WAL）：`documents`、`document_versions`、`ingest_jobs`、`sessions`、`messages`、`preferences`、`schema_meta`。
+
+上传流程：写 `data/uploads/.tmp/*.part` → 校验类型/大小 → 移到 `data/uploads/{doc_id}/original.{ext}` → 同一事务写入文档、版本、任务三行。
+
+### 0.4 配置
+
+```ini
+APP_DATA_DIR=data
+UPLOAD_MAX_MB=50
+# UPLOAD_ALLOWED_EXT=.md,.txt,.pdf,.docx,.html
+```
+
+### 0.5 未完成
+
+| 项 | 原因 |
+|---|---|
+| 入库任务队列（阶段推进、进度、重试、恢复） | 依赖解析模块 `ingest_document()` 签名 |
+| 删除时清理向量 | 向量库由检索模块维护 |
+| `/content` 的 `page` 参数、PDF/DOCX 文本提取 | 依赖解析模块 |
+| SSE 记忆桥接（`memory` 事件、消息落库） | 依赖记忆模块上下文结构 |
+
+对应现状：任务停在 `queued`；`/file` 不限制 `ready`（当前没有 ready 文档）；`/health` 的 `vector_store`、`mcp` 固定为 `disabled`。
 
 ---
 
@@ -58,12 +123,14 @@ python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 ========================================================
 ```
 
-服务只暴露**两个**接口：
+服务暴露的接口：
 
 ```text
-POST http://localhost:8000/api/chat     问答（SSE 流式）
-GET  http://localhost:8000/health       健康检查
+POST http://localhost:8000/api/chat       问答（SSE 流式）
+GET  http://localhost:8000/health         健康检查
+POST http://localhost:8000/api/documents  上传文档（v2）
 ```
+其余 v2 接口（文档管理、任务、会话、偏好）见第 0 节。
 
 `/docs`、`/redoc`、`/openapi.json` 已关闭（访问返回 404），接口契约以 [`docs/api.md`](docs/api.md) 为准，调试用 `curl` 或 `scripts/smoke_test.sh`。
 
@@ -152,7 +219,9 @@ RAG_project/
     │   ├── llm.py            # 模型调用（真实 / Mock 分流）
     │   ├── mock_llm.py       # 同协议模拟流（示例引用）
     │   ├── agent_bridge.py   # 成员五 Agent 的挂载点（run_qa）
-    │   └── main.py           # HTTP 层：路由 / SSE / 心跳 / 断连感知 / /health
+    │   ├── main.py           # HTTP 层：路由 / SSE / 心跳 / 断连感知 / /health
+    │   ├── db.py             # 【v2】SQLite：六张表与读写
+    │   └── routers/          # 【v2】documents / jobs / sessions / preferences
     ├── docs/
     │   ├── handover.md       # 【对接开发文档】前端 / Function Calling / Agent 按此开工
     │   └── api.md            # 接口字段字典（事件、引用、错误码、读流代码）

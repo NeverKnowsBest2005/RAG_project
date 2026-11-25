@@ -281,3 +281,63 @@ def check_dependency_versions() -> None:
             f"[启动失败] 本项目要求 pydantic>=2.5，当前为 {version}。\n"
             "建议：pip install -U 'pydantic>=2.5,<3.0'"
         )
+
+
+# ============================================================
+# v2 平台层（成员二）：上传落盘与 SQLite 路径
+# ============================================================
+
+DEFAULT_ALLOWED_EXT = (".md", ".txt", ".pdf", ".docx", ".html", ".htm")
+
+
+@dataclass(frozen=True)
+class UploadSettings:
+    data_dir: Path
+    upload_dir: Path
+    db_path: Path
+    max_file_mb: int
+    allowed_ext: tuple[str, ...]
+
+    @property
+    def max_file_bytes(self) -> int:
+        return self.max_file_mb * 1024 * 1024
+
+
+def _parse_exts(raw: str | None) -> tuple[str, ...]:
+    if not raw:
+        return DEFAULT_ALLOWED_EXT
+    exts = []
+    for item in raw.replace(";", ",").split(","):
+        item = item.strip().lower()
+        if not item:
+            continue
+        suffix = item if item.startswith(".") else f".{item}"
+        if suffix not in exts:
+            exts.append(suffix)
+    return tuple(exts) or DEFAULT_ALLOWED_EXT
+
+
+def build_upload_settings() -> UploadSettings:
+    load_env_file()
+    data_dir = Path(_raw("APP_DATA_DIR") or "data").expanduser()
+    if not data_dir.is_absolute():
+        data_dir = REPO_ROOT / data_dir
+    data_dir = data_dir.resolve()
+
+    max_mb = _raw_int("UPLOAD_MAX_MB", 50)
+    if max_mb <= 0:
+        _warn(f"UPLOAD_MAX_MB={max_mb} 不合理，已回落到 50")
+        max_mb = 50
+
+    return UploadSettings(
+        data_dir=data_dir,
+        upload_dir=data_dir / "uploads",
+        db_path=data_dir / "app.db",
+        max_file_mb=max_mb,
+        allowed_ext=_parse_exts(_raw("UPLOAD_ALLOWED_EXT")),
+    )
+
+
+@lru_cache(maxsize=1)
+def get_upload_settings() -> UploadSettings:
+    return build_upload_settings()
