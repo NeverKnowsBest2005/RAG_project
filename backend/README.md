@@ -70,7 +70,7 @@ UPLOAD_MAX_MB=50
 已实现：
 
 - 单进程 `ThreadPoolExecutor` 任务队列：`queued → parsing → chunking → embedding → indexing → ready | failed`，`deleting` 任务异步清理文件/chunk；不可重试错误直接失败，可重试错误最多 2 次，启动时把 `processing` 任务重新入队。
-- 文本类 md/txt/html 的本地兜底入库：调用 `retrieval.chunker.split_document`，chunk 写入 `data/chunks/{doc_id}.json`，文档置 `ready`；`embedding_model=local-chunker`。
+- 入库已接成员四 `ingestion.pipeline.ingest_document`：PDF/DOCX/MD/TXT/HTML 解析 → 480 字分块 → hash/BGE/OpenAI embedding → Chroma 或 JSON 向量；chunk 写 `data/chunks/{doc_id}.json`，向量写 `data/vectors/`。默认 `hash-256` + JSON，`chromadb`/`sentence-transformers` 可选。
 - `/content` 仅服务 `ready` 文档；PDF 指定页需要可选的 `pypdf`，DOCX 文本需要可选的 `python-docx`，缺失时返回 409 `CONTENT_UNAVAILABLE`，不会伪装成功。
 - `/file` 仅服务 `ready` 的 PDF，返回 `inline` + `X-Content-Type-Options: nosniff`。
 - SSE v2：`start(user_id, contract_version=2.0) → memory? → tool_call/tool_result* → citation → token* → done`；用户/助手消息落 `messages` 表，`citation` 的 ref 支持 `doc_id/end_line/page_no/locator`。
@@ -80,12 +80,12 @@ UPLOAD_MAX_MB=50
 
 | 项 | 依赖 |
 |---|---|
-| 向量化、Chroma 检索、删除时清理向量 | 成员四提供 `ingest_document()` / 向量后端后替换 `app/ingest.py` 的本地 chunk 兜底 |
-| PDF/DOCX 完整解析质量、页码定位 | 成员四解析器；装 `pypdf` / `python-docx` 可临时启用文本提取 |
+| 真实语义向量、Chroma 生产验证 | 成员四的 BGE/OpenAI provider 与 `chromadb`；当前默认 hash-256 + JSON 回退 |
+| PDF/DOCX 解析质量、页码定位 | 成员四 `ingestion/parsers/`；装 `pypdf` / `python-docx` 可启用 |
 | `memory` 事件的压缩/偏好推断 | 成员五 `memory/`；当前后端只提供最近消息/偏好摘要骨架 |
-| `vector_store` / `mcp` 健康子状态 | 成员四 / 成员三接入后替换 `disabled` |
+| `vector_store` / `mcp` 健康子状态 | 成员四 / 成员三接入 `health` 后替换 `disabled` |
 
-> 本地 chunk 文件只是给成员四的交接产物，不等于向量入库；F2 的 Chroma 检索仍以成员四交付为准。
+> `backend/app/ingest.py` 只是对成员四 pipeline 的适配层；解析/分块/向量实现不在 backend 内。
 
 ---
 
@@ -233,7 +233,7 @@ RAG_project/
     │   ├── main.py           # HTTP 层：路由 / SSE v2 / 心跳 / 断连感知 / /health
     │   ├── db.py             # 【v2】SQLite：七张表、迁移、消息/任务仓储
     │   ├── filetypes.py      # 【v2】MIME/magic 校验与文本提取
-    │   ├── ingest.py         # 【v2】可插拔入库适配（本地 chunk 兜底）
+    │   ├── ingest.py         # 【v2】成员四 ingestion.pipeline 适配层
     │   ├── jobs.py           # 【v2】单进程任务队列、重试、恢复、删除清理
     │   └── routers/          # 【v2】documents / jobs / sessions / preferences
     ├── docs/
@@ -277,7 +277,7 @@ RAG_project/
 
 ## 8. 职责边界
 
-本模块负责 HTTP 层、SSE 传输（含心跳）、模型调用封装与异常处理，以及 v2 平台层（文档/任务/会话/偏好/SQLite）。`app/ingest.py` 的本地 chunk 只是成员四接入前的兜底，不是向量化实现。
+本模块负责 HTTP 层、SSE 传输（含心跳）、模型调用封装与异常处理，以及 v2 平台层（文档/任务/会话/偏好/SQLite）。`app/ingest.py` 只做成员四 pipeline 的适配，不实现解析、分块或向量算法。
 
 **不负责**：向量化/Chroma 与解析质量（成员四）、Function Calling/MCP/工单（成员三）、Agent 多轮编排与记忆压缩（成员五）、前端页面（成员一）。
 

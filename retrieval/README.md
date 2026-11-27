@@ -42,11 +42,19 @@ for hit in result["hits"]:
 
 ```
 retrieval/
-├── loader.py     # 目录解析、front matter、读文件
-├── chunker.py    # 切分（按空行 + 句子边界）
-├── index.py      # 分词 + 打分
-├── searcher.py   # ★ 对外唯一入口
-└── selfcheck.py  # 自检脚本
+├── loader.py       # 目录解析、front matter、读文件
+├── chunker.py      # v1 切分（按空行 + 句子边界，220 字）
+├── index.py        # 分词 + 打分
+├── searcher.py     # v1 search + search_v2 转发
+├── hybrid.py       # BM25 + 向量检索、过滤、降级
+├── vector_store.py # Chroma / JSON 向量后端
+└── selfcheck.py    # 自检脚本
+
+ingestion/
+├── parsers/        # PDF/DOCX/MD/TXT/HTML
+├── chunker_v2.py   # 480 字 + 60 overlap，页码/行号/表格
+├── embedding.py    # hash/BGE/OpenAI + 缓存
+└── pipeline.py     # 解析→分块→向量化→upsert
 ```
 
 ---
@@ -200,3 +208,40 @@ python -m retrieval.selfcheck
 
 前三条是朴素检索的固有边界，已记录在
 [测试报告模板](../docs/测试报告模板.md) 的"已知限制"章节，不参与本阶段验收。
+
+---
+
+## 10. v2：解析、向量与混合检索
+
+v1 `search()` 保持原行为不变；v2 从 `retrieval.searcher.search_v2` 进入：
+
+```python
+from retrieval.searcher import search_v2
+
+result = search_v2(
+    "年假多少天",
+    top_k=5,
+    data_dir="data",
+    kb_id="default",
+    mode="hybrid",       # hybrid | bm25 | vector
+    filters={"mime": "text/markdown"},
+)
+```
+
+数据流：
+
+```
+上传文件 → ingestion.parsers.parse_document
+        → ingestion.chunker_v2.chunk_document
+        → ingestion.embedding.get_embedding_provider
+        → retrieval.vector_store.get_vector_store
+        → ingestion.pipeline.ingest_document
+        → retrieval.hybrid.search_v2
+```
+
+- 新 chunk_id 为 `{doc_id}::v{version}::cNNNN`；旧 `{doc_name}::cNNNN` 继续由 v1 检索使用。
+- 向量 collection 名带 provider 指纹（默认 `hash-256`），换模型不会污染旧集合。
+- 默认 `backend=auto`：有 `chromadb` 用 Chroma，否则回退 `data/vectors/*.json`，并在 `IngestResult` 里报告 `fallback=true`。
+- `search_v2` 在当前 hash 向量下采用 **BM25 优先、向量兜底**；向量不可用时返回 `fallback=true`/`fallback_reason`，不会抛异常。
+
+评测与限制见 [docs/检索评测-v2.md](../docs/检索评测-v2.md)。

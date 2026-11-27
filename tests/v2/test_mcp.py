@@ -99,7 +99,7 @@ class MCPTests(ToolTestBase):
             context={"user_id": "u-mcp", "tool_backend": "mcp"},
         )
         self.assertTrue(result["ok"], result)
-        self.assertEqual(result["data"]["mode"], "keyword:fallback")
+        self.assertEqual(result["data"]["mode"], "hybrid:search_v2")
 
     def test_client_restarts_after_child_exit(self) -> None:
         with MCPToolClient(timeout=5.0, retries=1) as client:

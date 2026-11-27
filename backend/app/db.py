@@ -109,9 +109,13 @@ def connect() -> Iterator[sqlite3.Connection]:
     conn = sqlite3.connect(settings.db_path, timeout=10)
     conn.row_factory = sqlite3.Row
     try:
-        conn.execute("PRAGMA journal_mode=WAL")
-        conn.execute("PRAGMA foreign_keys=ON")
         conn.execute("PRAGMA busy_timeout=10000")
+        # Avoid taking an exclusive lock when the database is already in WAL
+        # mode; this matters when another request holds a read transaction.
+        current_mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+        if str(current_mode).lower() != "wal":
+            conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA foreign_keys=ON")
         yield conn
         conn.commit()
     except Exception:

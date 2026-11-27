@@ -1,0 +1,8 @@
+# Member-4 RAG extras. Install only the providers you use.
+# The default hash embedding + JSON vector fallback need none of these.
+pypdf>=4.0                 # PDF text extraction
+python-docx>=1.1           # DOCX extraction
+beautifulsoup4>=4.12       # preferred HTML cleaner (stdlib fallback exists)
+chromadb>=0.5              # persistent local vector store
+sentence-transformers>=2.7 # BGE embeddings
+numpy>=1.26                # transitive ML dependency

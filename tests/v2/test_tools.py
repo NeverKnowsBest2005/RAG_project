@@ -211,7 +211,7 @@ class KBToolTests(ToolTestBase):
         self.assertEqual(hit["doc_name"], "01-员工手册-2024版.md")
         self.assertIn("end_line", hit)
         self.assertIn("locator", hit)
-        self.assertEqual(result["data"]["mode"], "keyword:fallback")
+        self.assertEqual(result["data"]["mode"], "hybrid:search_v2")
 
     def test_kb_get_document_ready_and_not_ready(self) -> None:
         doc_id = self.create_document()

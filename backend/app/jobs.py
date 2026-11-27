@@ -72,6 +72,20 @@ def _run_delete(job: dict) -> None:
         chunks = settings.data_dir / "chunks" / f"{doc_id}.json"
         if chunks.exists():
             chunks.unlink()
+        # The vector record is part of the document; remove it with the files.
+        try:
+            from ingestion.embedding import get_embedding_provider
+            from retrieval.vector_store import collection_name, get_vector_store
+
+            provider = get_embedding_provider()
+            store = get_vector_store(
+                data_dir=settings.data_dir,
+                collection=collection_name("kb", provider.fingerprint),
+                dimension=provider.dimension,
+            )
+            store.delete_document(doc_id)
+        except Exception:  # noqa: BLE001 - vector cleanup must not block deletion
+            logger.exception("清理文档向量失败 doc_id=%s", doc_id)
     except OSError as exc:
         _fail(job["job_id"], doc_id, "DELETE_FAILED", f"清理文件失败：{exc}")
         return

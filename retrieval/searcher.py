@@ -68,3 +68,29 @@ def search(
         "hits": hits,
         "elapsed_ms": int((time.perf_counter() - started) * 1000),
     }
+
+
+def search_v2(
+    query: str,
+    top_k: int = 5,
+    kb_dir: str | None = None,
+    *,
+    data_dir: str | None = None,
+    kb_id: str | None = None,
+    filters: dict[str, Any] | None = None,
+    mode: str = "hybrid",
+    min_score: float = 0.0,
+) -> dict[str, Any]:
+    """Hybrid retrieval facade; imports lazily to avoid a circular import."""
+    from retrieval.hybrid import search_v2 as hybrid_search
+
+    return hybrid_search(
+        query,
+        top_k=top_k,
+        kb_dir=kb_dir,
+        data_dir=data_dir,
+        kb_id=kb_id,
+        filters=filters,
+        mode=mode,
+        min_score=min_score,
+    )
