@@ -218,6 +218,7 @@ def search_v2(
     vector_hits: list[dict[str, Any]] = []
     fallback_reason = ""
     vector_count = 0
+    store = None
     if selected in {"hybrid", "vector"}:
         try:
             provider = get_embedding_provider()
@@ -237,6 +238,14 @@ def search_v2(
             logger.warning("向量检索失败，降级 BM25：%s", type(exc).__name__)
             fallback_reason = f"vector unavailable: {type(exc).__name__}"
             vector_hits = []
+        finally:
+            # Chroma native handles must be released before callers remove
+            # temporary data directories (notably on Windows).
+            if store is not None:
+                try:
+                    store.close()
+                except Exception:  # noqa: BLE001
+                    pass
 
     if selected == "vector" and not vector_hits:
         return {

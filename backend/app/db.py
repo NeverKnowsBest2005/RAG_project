@@ -8,7 +8,7 @@ from typing import Any, Callable, Iterator
 
 from .config import get_upload_settings
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 5
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -92,8 +92,26 @@ CREATE TABLE IF NOT EXISTS preferences (
     user_id    TEXT NOT NULL,
     key        TEXT NOT NULL,
     value      TEXT NOT NULL,
+    source     TEXT NOT NULL DEFAULT 'explicit',
+    confidence REAL NOT NULL DEFAULT 1.0,
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS session_memories (
+    session_id                   TEXT PRIMARY KEY,
+    summary                      TEXT,
+    summary_tokens               INTEGER NOT NULL DEFAULT 0,
+    summary_covered_message_id   TEXT,
+    compressed                   INTEGER NOT NULL DEFAULT 0,
+    kept_turns                   INTEGER NOT NULL DEFAULT 0,
+    updated_at                   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_settings (
+    user_id            TEXT PRIMARY KEY,
+    inference_enabled  INTEGER NOT NULL DEFAULT 1,
+    updated_at         TEXT NOT NULL
 );
 """
 
@@ -112,9 +130,15 @@ def connect() -> Iterator[sqlite3.Connection]:
         conn.execute("PRAGMA busy_timeout=10000")
         # Avoid taking an exclusive lock when the database is already in WAL
         # mode; this matters when another request holds a read transaction.
-        current_mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
-        if str(current_mode).lower() != "wal":
-            conn.execute("PRAGMA journal_mode=WAL")
+        # A concurrent connection may briefly block the mode switch; that is
+        # not a fatal error because WAL is already the steady state.
+        try:
+            current_mode = conn.execute("PRAGMA journal_mode").fetchone()[0]
+            if str(current_mode).lower() != "wal":
+                conn.execute("PRAGMA journal_mode=WAL")
+        except sqlite3.OperationalError as exc:
+            if "locked" not in str(exc).lower():
+                raise
         conn.execute("PRAGMA foreign_keys=ON")
         yield conn
         conn.commit()
@@ -157,8 +181,36 @@ def _migrate_3(conn: sqlite3.Connection) -> None:
         ) from exc
 
 
+def _migrate_4(conn: sqlite3.Connection) -> None:
+    """v4：偏好来源/置信度与按会话保存的长期记忆摘要。"""
+    columns = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(preferences)").fetchall()
+    }
+    if "source" not in columns:
+        conn.execute(
+            "ALTER TABLE preferences ADD COLUMN source TEXT NOT NULL DEFAULT 'explicit'"
+        )
+    if "confidence" not in columns:
+        conn.execute(
+            "ALTER TABLE preferences ADD COLUMN confidence REAL NOT NULL DEFAULT 1.0"
+        )
+
+
+def _migrate_5(conn: sqlite3.Connection) -> None:
+    """v5：保存用户级记忆开关（是否允许 AI 自动推断偏好）。"""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS memory_settings ("
+        "user_id TEXT PRIMARY KEY, "
+        "inference_enabled INTEGER NOT NULL DEFAULT 1, "
+        "updated_at TEXT NOT NULL)"
+    )
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     3: _migrate_3,
+    4: _migrate_4,
+    5: _migrate_5,
 }
 
 
@@ -170,6 +222,9 @@ def init_db() -> None:
     """
     with connect() as conn:
         conn.executescript(_SCHEMA)
+        # v4 曾在 schema_meta 已写 4 但迁移函数尚未落地的中间版本上运行过；
+        # 这里做一次幂等修复，保证旧库最终一定具备 source/confidence。
+        _migrate_4(conn)
         current = _read_schema_version(conn)
         if current > SCHEMA_VERSION:
             raise RuntimeError(
@@ -550,22 +605,132 @@ def list_messages(
 def list_preferences(user_id: str) -> list[dict[str, Any]]:
     with connect() as conn:
         rows = conn.execute(
-            "SELECT key, value, updated_at FROM preferences WHERE user_id = ? ORDER BY key",
+            "SELECT key, value, source, confidence, updated_at "
+            "FROM preferences WHERE user_id = ? ORDER BY key",
             (user_id,),
         ).fetchall()
     return [dict(row) for row in rows]
 
 
-def upsert_preference(user_id: str, key: str, value: str) -> dict[str, Any]:
+def get_preference(user_id: str, key: str) -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT key, value, source, confidence, updated_at "
+            "FROM preferences WHERE user_id = ? AND key = ?",
+            (user_id, key),
+        ).fetchone()
+    return _row_to_dict(row)
+
+
+def upsert_preference(
+    user_id: str,
+    key: str,
+    value: str,
+    *,
+    source: str = "explicit",
+    confidence: float = 1.0,
+) -> dict[str, Any]:
     stamp = now_iso()
     with connect() as conn:
         conn.execute(
-            "INSERT INTO preferences (user_id, key, value, updated_at) VALUES (?, ?, ?, ?) "
+            "INSERT INTO preferences "
+            "(user_id, key, value, source, confidence, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value, "
+            "source = excluded.source, confidence = excluded.confidence, "
             "updated_at = excluded.updated_at",
-            (user_id, key, value, stamp),
+            (user_id, key, value, source, float(confidence), stamp),
         )
-    return {"key": key, "value": value, "updated_at": stamp}
+    return {
+        "key": key,
+        "value": value,
+        "source": source,
+        "confidence": float(confidence),
+        "updated_at": stamp,
+    }
+
+
+def get_session_memory(session_id: str) -> dict[str, Any] | None:
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM session_memories WHERE session_id = ?", (session_id,)
+        ).fetchone()
+    if row is None:
+        return None
+    item = dict(row)
+    item["compressed"] = bool(item.get("compressed"))
+    return item
+
+
+def upsert_session_memory(
+    session_id: str,
+    *,
+    summary: str | None,
+    summary_tokens: int,
+    summary_covered_message_id: str | None,
+    compressed: bool,
+    kept_turns: int,
+) -> dict[str, Any]:
+    stamp = now_iso()
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO session_memories "
+            "(session_id, summary, summary_tokens, summary_covered_message_id, "
+            "compressed, kept_turns, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT(session_id) DO UPDATE SET summary = excluded.summary, "
+            "summary_tokens = excluded.summary_tokens, "
+            "summary_covered_message_id = excluded.summary_covered_message_id, "
+            "compressed = excluded.compressed, kept_turns = excluded.kept_turns, "
+            "updated_at = excluded.updated_at",
+            (
+                session_id,
+                summary,
+                int(summary_tokens),
+                summary_covered_message_id,
+                1 if compressed else 0,
+                int(kept_turns),
+                stamp,
+            ),
+        )
+    return {
+        "session_id": session_id,
+        "summary": summary,
+        "summary_tokens": int(summary_tokens),
+        "summary_covered_message_id": summary_covered_message_id,
+        "compressed": bool(compressed),
+        "kept_turns": int(kept_turns),
+        "updated_at": stamp,
+    }
+
+
+def get_memory_settings(user_id: str) -> dict[str, Any]:
+    """读取用户级记忆开关；没有记录时默认开启自动推断。"""
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT inference_enabled, updated_at FROM memory_settings WHERE user_id = ?",
+            (user_id,),
+        ).fetchone()
+    if row is None:
+        return {"inference_enabled": True, "updated_at": None}
+    return {
+        "inference_enabled": bool(row["inference_enabled"]),
+        "updated_at": row["updated_at"],
+    }
+
+
+def set_memory_settings(user_id: str, *, inference_enabled: bool) -> dict[str, Any]:
+    stamp = now_iso()
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO memory_settings (user_id, inference_enabled, updated_at) "
+            "VALUES (?, ?, ?) "
+            "ON CONFLICT(user_id) DO UPDATE SET "
+            "inference_enabled = excluded.inference_enabled, "
+            "updated_at = excluded.updated_at",
+            (user_id, 1 if inference_enabled else 0, stamp),
+        )
+    return {"inference_enabled": bool(inference_enabled), "updated_at": stamp}
 
 
 def delete_preference(user_id: str, key: str) -> bool:

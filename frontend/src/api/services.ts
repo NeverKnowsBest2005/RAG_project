@@ -231,6 +231,20 @@ export const preferenceApi = {
       method: 'DELETE',
     })
   },
+  memorySettings(userId: string) {
+    return apiRequest<{ inference_enabled: boolean }>(
+      `/api/users/${id(userId)}/memory-settings`
+    )
+  },
+  updateMemorySettings(userId: string, inferenceEnabled: boolean) {
+    return apiRequest<{ inference_enabled: boolean }>(
+      `/api/users/${id(userId)}/memory-settings`,
+      {
+        method: 'PUT',
+        body: jsonBody({ inference_enabled: inferenceEnabled }),
+      }
+    )
+  },
 }
 
 export const systemApi = {

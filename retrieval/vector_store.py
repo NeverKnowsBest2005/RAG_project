@@ -53,6 +53,13 @@ class BaseVectorStore:
     def query(self, embedding: list[float], top_k: int = 10, filters: dict[str, Any] | None = None) -> list[dict[str, Any]]: ...
     def count(self) -> int: ...
     def health(self) -> dict[str, Any]: ...
+    def close(self) -> None: ...
+
+    def __enter__(self) -> "BaseVectorStore":
+        return self
+
+    def __exit__(self, exc_type: Any, exc: Any, tb: Any) -> None:
+        self.close()
 
 
 class JsonVectorStore(BaseVectorStore):
@@ -125,6 +132,10 @@ class JsonVectorStore(BaseVectorStore):
             "fallback_reason": self.fallback_reason,
         }
 
+    def close(self) -> None:
+        """JSON store owns no native handles; provided for a uniform lifecycle."""
+        return None
+
 
 class ChromaVectorStore(BaseVectorStore):
     backend = "chroma"
@@ -136,28 +147,40 @@ class ChromaVectorStore(BaseVectorStore):
         self.collection_name = collection
         self.dimension = int(dimension)
         self.path.mkdir(parents=True, exist_ok=True)
-        self._client = chromadb.PersistentClient(path=str(self.path))
-        self._collection = self._client.get_or_create_collection(
-            name=collection,
-            metadata={"hnsw:space": "cosine"},
-        )
+        self._client: Any = chromadb.PersistentClient(path=str(self.path))
+        try:
+            self._collection: Any = self._client.get_or_create_collection(
+                name=collection,
+                metadata={"hnsw:space": "cosine"},
+            )
+        except Exception:
+            self.close()
+            raise
 
     def upsert(self, records: list[dict[str, Any]]) -> int:
         if not records:
             return 0
-        self._collection.upsert(
-            ids=[str(record["chunk_id"]) for record in records],
-            embeddings=[[float(value) for value in record["embedding"]] for record in records],
-            documents=[str(record.get("document") or "") for record in records],
-            metadatas=[{key: value for key, value in (record.get("metadata") or {}).items() if value is not None} for record in records],
-        )
+        # Chroma's native add/upsert batch limit is 5461; keep a conservative
+        # cap so a large document cannot fail midway through indexing.
+        batch_size = 4000
+        for start in range(0, len(records), batch_size):
+            batch = records[start : start + batch_size]
+            self._collection.upsert(
+                ids=[str(record["chunk_id"]) for record in batch],
+                embeddings=[[float(value) for value in record["embedding"]] for record in batch],
+                documents=[str(record.get("document") or "") for record in batch],
+                metadatas=[
+                    {key: value for key, value in (record.get("metadata") or {}).items() if value is not None}
+                    for record in batch
+                ],
+            )
         return len(records)
 
     def delete_document(self, doc_id: str) -> int:
         existing = self._collection.get(where={"doc_id": doc_id}, include=[])
         ids = existing.get("ids", [])
-        if ids:
-            self._collection.delete(ids=ids)
+        for start in range(0, len(ids), 1000):
+            self._collection.delete(ids=ids[start : start + 1000])
         return len(ids)
 
     def query(self, embedding: list[float], top_k: int = 10, filters: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -196,6 +219,17 @@ class ChromaVectorStore(BaseVectorStore):
 
     def health(self) -> dict[str, Any]:
         return {"backend": self.backend, "ok": True, "path": str(self.path), "collection": self.collection_name, "count": self.count()}
+
+    def close(self) -> None:
+        """Release Chroma native files (important on Windows before temp cleanup)."""
+        client = getattr(self, "_client", None)
+        self._client = None
+        self._collection = None
+        if client is not None:
+            try:
+                client.close()
+            except Exception:  # noqa: BLE001 - close must never mask a result
+                pass
 
 
 def get_vector_store(

@@ -83,7 +83,10 @@ def _run_delete(job: dict) -> None:
                 collection=collection_name("kb", provider.fingerprint),
                 dimension=provider.dimension,
             )
-            store.delete_document(doc_id)
+            try:
+                store.delete_document(doc_id)
+            finally:
+                store.close()
         except Exception:  # noqa: BLE001 - vector cleanup must not block deletion
             logger.exception("清理文档向量失败 doc_id=%s", doc_id)
     except OSError as exc:

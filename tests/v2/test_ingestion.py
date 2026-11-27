@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -21,7 +23,20 @@ class IngestionTests(unittest.TestCase):
         self.data = self.root / "data"
 
     def tearDown(self) -> None:
-        self._tmp.cleanup()
+        # Chroma occasionally keeps the SQLite handle for a few milliseconds
+        # after close() on Windows; give the native handle a brief chance to
+        # disappear before deleting the temporary data directory.
+        last_error: PermissionError | None = None
+        for _ in range(10):
+            gc.collect()
+            try:
+                self._tmp.cleanup()
+                return
+            except PermissionError as exc:  # noqa: PERF203 - bounded retry
+                last_error = exc
+                time.sleep(0.05)
+        if last_error is not None:
+            raise last_error
 
     def _text_doc(self, text: str, name: str = "handbook.md") -> Path:
         path = self.root / name
@@ -87,16 +102,16 @@ class IngestionTests(unittest.TestCase):
         self.assertTrue((self.data / "chunks" / "d1.json").exists())
         chunks = json.loads((self.data / "chunks" / "d1.json").read_text(encoding="utf-8"))
         self.assertEqual(chunks[0]["doc_id"], "d1")
-        store = get_vector_store(data_dir=self.data, collection=collection_name("kb", "hash-256"), dimension=256)
-        self.assertGreaterEqual(store.count(), 1)
+        with get_vector_store(data_dir=self.data, collection=collection_name("kb", "hash-256"), dimension=256) as store:
+            self.assertGreaterEqual(store.count(), 1)
 
     def test_pipeline_reindex_is_idempotent(self) -> None:
         path = self._text_doc("员工年假有 10 天。")
         first = ingest_document(doc_id="d1", doc_name="handbook.md", path=path, data_dir=self.data)
         second = ingest_document(doc_id="d1", doc_name="handbook.md", path=path, data_dir=self.data)
         self.assertEqual(first.chunk_count, second.chunk_count)
-        store = get_vector_store(data_dir=self.data, collection=collection_name("kb", "hash-256"), dimension=256)
-        self.assertEqual(store.count(), second.chunk_count)
+        with get_vector_store(data_dir=self.data, collection=collection_name("kb", "hash-256"), dimension=256) as store:
+            self.assertEqual(store.count(), second.chunk_count)
 
     def test_hybrid_search_and_filter(self) -> None:
         one = self._text_doc("员工年假有 10 天。", "a.md")

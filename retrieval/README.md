@@ -242,6 +242,7 @@ result = search_v2(
 - 新 chunk_id 为 `{doc_id}::v{version}::cNNNN`；旧 `{doc_name}::cNNNN` 继续由 v1 检索使用。
 - 向量 collection 名带 provider 指纹（默认 `hash-256`），换模型不会污染旧集合。
 - 默认 `backend=auto`：有 `chromadb` 用 Chroma，否则回退 `data/vectors/*.json`，并在 `IngestResult` 里报告 `fallback=true`。
+- Chroma 客户端在每次入库/检索后调用 `close()` 释放 Windows 文件句柄；大文档 upsert 按 4000 条分批，避免 Chroma 5461 上限。
 - `search_v2` 在当前 hash 向量下采用 **BM25 优先、向量兜底**；向量不可用时返回 `fallback=true`/`fallback_reason`，不会抛异常。
 
 评测与限制见 [docs/检索评测-v2.md](../docs/检索评测-v2.md)。

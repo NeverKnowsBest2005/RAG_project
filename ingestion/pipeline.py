@@ -198,6 +198,14 @@ def ingest_document(
             except Exception:  # noqa: BLE001
                 pass
         raise IngestionError("INGEST_FAILED", f"入库失败：{type(exc).__name__}", retryable=True) from exc
+    finally:
+        # Chroma keeps native handles open; close per ingest so Windows can
+        # remove temporary data directories and tests stay isolated.
+        if vector_store is not None:
+            try:
+                vector_store.close()
+            except Exception:  # noqa: BLE001
+                pass
 
 
 __all__ = ["IngestResult", "IngestionError", "ingest_document"]

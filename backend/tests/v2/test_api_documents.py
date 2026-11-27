@@ -229,7 +229,7 @@ def test_health_reports_subsystems(client, v2_env) -> None:
     body = client.get("/health").json()
     assert body["status"] == "ok"
     assert body["database"] == "ok"
-    assert body["vector_store"] == "disabled"
+    assert body["vector_store"] in {"chroma", "json", "unavailable"}
     assert body["mcp"] == "disabled"
     assert body["min_client_version"] == "1.1"
     assert body["documents"]["total"] == 1
@@ -257,7 +257,7 @@ def test_chat_v2_sse_and_message_persistence(client, v2_env) -> None:
     with client.stream(
         "POST",
         "/api/chat",
-        json={"question": "那病假呢？", "session_id": session_id, "stream": True},
+        json={"question": "那差旅住宿标准呢？", "session_id": session_id, "stream": True},
     ) as response:
         assert response.status_code == 200
         text = "".join(response.iter_text())

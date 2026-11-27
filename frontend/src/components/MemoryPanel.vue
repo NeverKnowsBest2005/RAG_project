@@ -6,7 +6,7 @@
         <Sparkles class="title-icon" :size="18" />
         <span class="title-text">记忆与偏好</span>
       </div>
-      <p class="header-sub">管理回答偏好，后续可同步至 AI 服务</p>
+      <p class="header-sub">管理回答偏好；自动推断与长期记忆压缩已接入后端</p>
     </header>
     <!-- Auto-infer toggle -->
     <div class="infer-bar">
@@ -14,7 +14,7 @@
         <Wand2 class="infer-icon" :size="16" />
         <div class="infer-text">
           <span class="infer-label">AI 自动推断偏好</span>
-          <span class="infer-desc">预设开关，真实推断功能待后端接入</span>
+          <span class="infer-desc">根据对话自动识别稳定偏好，可随时关闭</span>
         </div>
       </div>
       <button
@@ -157,12 +157,12 @@
     <div class="memory-info-section">
       <div class="memory-info-heading">
         <span>记忆服务状态</span>
-        <span class="memory-status">部分功能已接入</span>
+        <span class="memory-status">已接入</span>
       </div>
 
       <p class="memory-info-text">
         偏好通过后端接口保存和管理。
-        AI 自动推断和长期记忆压缩尚未接入后端。
+        AI 自动推断和长期记忆压缩已接入问答链路。
       </p>
 
       <div class="memory-status-row">
@@ -172,12 +172,12 @@
 
       <div class="memory-status-row">
         <span>AI 自动推断</span>
-        <span class="status-pending">待接入</span>
+        <span class="status-ready">已接入</span>
       </div>
 
       <div class="memory-status-row">
         <span>长期记忆压缩</span>
-        <span class="status-pending">待接入</span>
+        <span class="status-ready">已接入</span>
       </div>
     </div>
 
@@ -193,12 +193,11 @@
 
       <p>
         删除偏好会请求后端删除对应记录，但不会删除聊天历史。
-        AI 自动推断偏好与长期记忆压缩尚未完成联调。
+        自动推断只会保存白名单内的稳定偏好；长期记忆摘要按会话保存。
       </p>
 
       <p>
-        AI 自动推断偏好功能暂未启用，
-        待后端提供相关能力后开放。
+        可在上方关闭 AI 自动推断；关闭后只保留手动设置的偏好。
       </p>
     </div>
   </section>
@@ -247,20 +246,29 @@ const loading = ref(false)
 const saving = ref(false)
 const errorMsg = ref('')
 
-// 后端尚不支持自动推断偏好
-const autoInfer = ref(false)
+// 后端记忆开关；加载前默认开启，避免误显示为关闭。
+const autoInfer = ref(true)
 
-function toggleInfer() {
-  // 暂不启用未实现的后端功能
-  autoInfer.value = false
+async function toggleInfer() {
+  if (saving.value) return
+  const next = !autoInfer.value
+  saving.value = true
+  errorMsg.value = ''
+  try {
+    const result = await preferenceApi.updateMemorySettings(
+      DEMO_USER_ID,
+      next
+    )
+    autoInfer.value = Boolean(result.inference_enabled)
+    emit('toggle-infer', autoInfer.value)
+  } catch (error) {
+    errorMsg.value = error instanceof Error
+      ? error.message
+      : '更新记忆设置失败'
+  } finally {
+    saving.value = false
+  }
 }
-
-/* 若需恢复前端开关交互功能，把上面的函数换成这个
-function toggleInfer() {
-  autoInfer.value = !autoInfer.value
-  emit('toggle-infer', autoInfer.value)
-}
-*/
 
 // 读取真实后端偏好
 async function loadPreferences() {
@@ -275,7 +283,7 @@ async function loadPreferences() {
     preferences.value = (result.items || []).map(p => ({
       key: p.key,
       value: p.value,
-      source: 'user'
+      source: p.source === 'inferred' ? 'inferred' : 'user'
     }))
   } catch (error) {
     errorMsg.value = error instanceof Error
@@ -394,8 +402,21 @@ async function saveEdit(key: string) {
     saving.value = false
   }
 }
+async function loadMemorySettings() {
+  try {
+    const result = await preferenceApi.memorySettings(DEMO_USER_ID)
+    autoInfer.value = Boolean(result.inference_enabled)
+  } catch (error) {
+    // 旧后端可能没有这个接口；不阻断偏好列表。
+    errorMsg.value = error instanceof Error
+      ? error.message
+      : '读取记忆设置失败'
+  }
+}
+
 onMounted(() => {
   void loadPreferences()
+  void loadMemorySettings()
 })
 </script>
 

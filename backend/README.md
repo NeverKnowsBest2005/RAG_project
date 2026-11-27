@@ -1,16 +1,16 @@
-# RAG 问答后端服务（成员二：后端 API 与 LLM 接入）· v1.1 + v2 平台层
+# RAG 问答后端服务（成员二：后端 API 与 LLM 接入）· v2.0
 
 FastAPI 服务，对外提供：
 
 - `POST /api/chat` —— JSON 入参，支持 **SSE 流式**（正式）与 **一次性 JSON**（`stream:false`，调试用）；
 - `GET /health` —— 健康检查（v2 起含 database / vector_store / mcp / documents 子状态）；
-- **v2 平台层** —— `/api/documents`、`/api/jobs`、`/api/sessions`、`/api/users/{user_id}/preferences`，见下文第 0 节。
+- **v2 平台层** —— `/api/documents`、`/api/jobs`、`/api/sessions`、`/api/users/{user_id}/preferences`、`/api/users/{user_id}/memory-settings`，见下文第 0 节。
 
 对内提供统一的模型调用能力（`app/llm.py`），供 Agent 与 Function Calling 模块复用。
 
 **核心特性**：没有配置大模型密钥也能直接启动，接口协议与真实模式完全一致（自动走 Mock），因此前端可以立刻联调，不必等密钥到位。
 
-> 契约版本：**v1.1**。全组契约以成员六 `docs/接口规范.md` 为准，本仓库字段字典与联调说明见 [`docs/api.md`](docs/api.md) / [`docs/handover.md`](docs/handover.md)。
+> 问答契约版本：**v2.0**（旧 v1.1 字段保留兼容）。全组契约以 [`../docs/接口规范-v2.md`](../docs/接口规范-v2.md) 为准，本仓库字段字典与联调说明见 [`docs/api.md`](docs/api.md) / [`docs/handover.md`](docs/handover.md)。
 
 ---
 
@@ -41,19 +41,20 @@ FastAPI 服务，对外提供：
 | DELETE | `/api/documents/{doc_id}` | 软删 + 删原文，202 |
 | POST | `/api/documents/{doc_id}/reindex` | 重置状态并新建任务，202 |
 | GET | `/api/documents/{doc_id}/content` | 按 `around_line` 返回上下文（前后 8 行，上限 200 行） |
-| GET | `/api/documents/{doc_id}/file` | 原文件内联预览 |
+| GET | `/api/documents/{doc_id}/file` | 仅 ready PDF 内联预览 |
 | GET | `/api/jobs/{job_id}` | 任务阶段、进度、重试次数、错误 |
 | GET / POST | `/api/sessions` | 会话列表 / 新建 |
 | PATCH / DELETE | `/api/sessions/{session_id}` | 重命名 / 软删 |
 | GET | `/api/sessions/{session_id}/messages` | 消息分页 |
-| GET | `/api/users/{user_id}/preferences` | 偏好列表 |
+| GET | `/api/users/{user_id}/preferences` | 偏好列表（含 source/confidence） |
 | PUT / DELETE | `/api/users/{user_id}/preferences/{key}` | 写入 / 删除 |
+| GET / PUT | `/api/users/{user_id}/memory-settings` | 自动推断开关 |
 
 身份用请求头 `X-User-Id`，缺省 `demo-user`（非鉴权边界）。错误体统一 `{"error": {"code", "message"}}`；偏好 key 白名单：`answer_style`、`format`、`language`、`detail_level`、`department`，值长度 ≤ 200。
 
 ### 0.3 数据表与文件
 
-`data/app.db`（SQLite，WAL）：`documents`、`document_versions`、`ingest_jobs`、`sessions`、`messages`、`preferences`、`schema_meta`。
+`data/app.db`（SQLite，WAL）：`documents`、`document_versions`、`ingest_jobs`、`sessions`、`messages`、`preferences`、`session_memories`、`memory_settings`、`schema_meta`。
 
 上传流程：写 `data/uploads/.tmp/*.part` → 校验类型/大小 → 移到 `data/uploads/{doc_id}/original.{ext}` → 同一事务写入文档、版本、任务三行。
 
@@ -70,20 +71,21 @@ UPLOAD_MAX_MB=50
 已实现：
 
 - 单进程 `ThreadPoolExecutor` 任务队列：`queued → parsing → chunking → embedding → indexing → ready | failed`，`deleting` 任务异步清理文件/chunk；不可重试错误直接失败，可重试错误最多 2 次，启动时把 `processing` 任务重新入队。
-- 入库已接成员四 `ingestion.pipeline.ingest_document`：PDF/DOCX/MD/TXT/HTML 解析 → 480 字分块 → hash/BGE/OpenAI embedding → Chroma 或 JSON 向量；chunk 写 `data/chunks/{doc_id}.json`，向量写 `data/vectors/`。默认 `hash-256` + JSON，`chromadb`/`sentence-transformers` 可选。
+- 入库已接成员四 `ingestion.pipeline.ingest_document`：PDF/DOCX/MD/TXT/HTML 解析 → 480 字分块 → hash/BGE/OpenAI embedding → Chroma 或 JSON 向量；chunk 写 `data/chunks/{doc_id}.json`，向量写 `data/chroma`（Chroma 可用时）或 `data/vectors/`。默认 `hash-256`；Chroma 客户端每次入库/检索后显式 `close()`，避免 Windows 临时目录锁。
 - `/content` 仅服务 `ready` 文档；PDF 指定页需要可选的 `pypdf`，DOCX 文本需要可选的 `python-docx`，缺失时返回 409 `CONTENT_UNAVAILABLE`，不会伪装成功。
 - `/file` 仅服务 `ready` 的 PDF，返回 `inline` + `X-Content-Type-Options: nosniff`。
 - SSE v2：`start(user_id, contract_version=2.0) → memory? → tool_call/tool_result* → citation → token* → done`；用户/助手消息落 `messages` 表，`citation` 的 ref 支持 `doc_id/end_line/page_no/locator`。
-- `/health` 增加 `min_client_version`，并持续返回 `database/vector_store/mcp/documents` 子状态。
+- 记忆链路已接成员五 `MemoryService`：请求前读 `session_memories` 摘要、最近消息和偏好；回合结束后按开关自动推断偏好，并按 token 预算压缩、把摘要写回 SQLite。偏好 GET 会返回 `source=explicit|inferred` 和 `confidence`。
+- `/health` 增加 `min_client_version`，并持续返回 `database/vector_store/mcp/documents` 子状态；`vector_store` 现在报告 `chroma` / `json` / `unavailable`。
 
 仍依赖其他成员：
 
 | 项 | 依赖 |
 |---|---|
-| 真实语义向量、Chroma 生产验证 | 成员四的 BGE/OpenAI provider 与 `chromadb`；当前默认 hash-256 + JSON 回退 |
-| PDF/DOCX 解析质量、页码定位 | 成员四 `ingestion/parsers/`；装 `pypdf` / `python-docx` 可启用 |
-| `memory` 事件的压缩/偏好推断 | 成员五 `memory/`；当前后端只提供最近消息/偏好摘要骨架 |
-| `vector_store` / `mcp` 健康子状态 | 成员四 / 成员三接入 `health` 后替换 `disabled` |
+| 真实语义向量 | 成员四的 BGE/OpenAI provider；当前默认 hash-256，Chroma 持久化已用 287 chunks 重开验证 |
+| PDF/DOCX 解析质量、页码定位 | 成员四 `ingestion/parsers/`；装 `pypdf` / `python-docx` 可启用；扫描件仍需 OCR |
+| 摘要质量 | 默认规则压缩器；可替换为成员五的 LLM 摘要器，接口已预留 |
+| `mcp` 健康子状态 | 成员三 MCP 已交付；未配置 MCP backend 时仍报 `disabled` |
 
 > `backend/app/ingest.py` 只是对成员四 pipeline 的适配层；解析/分块/向量实现不在 backend 内。
 
@@ -279,6 +281,6 @@ RAG_project/
 
 本模块负责 HTTP 层、SSE 传输（含心跳）、模型调用封装与异常处理，以及 v2 平台层（文档/任务/会话/偏好/SQLite）。`app/ingest.py` 只做成员四 pipeline 的适配，不实现解析、分块或向量算法。
 
-**不负责**：向量化/Chroma 与解析质量（成员四）、Function Calling/MCP/工单（成员三）、Agent 多轮编排与记忆压缩（成员五）、前端页面（成员一）。
+**不负责**：向量化/Chroma 与解析质量（成员四）、Function Calling/MCP/工单（成员三）、偏好推断/压缩算法本身（成员五）、前端页面（成员一）。
 
-`app/llm.py` 只做 `tools` 参数的原样透传，不做任何工具语义处理；`app/agent_bridge.py` 的 `run_qa` 是成员五唯一的接入点。
+`app/llm.py` 只做 `tools` 参数的原样透传，不做任何工具语义处理；`app/agent_bridge.py` 的 `run_qa_v2` 是成员五 Agent v2 的接入点（旧 `run_qa` 仅作回退兼容）。

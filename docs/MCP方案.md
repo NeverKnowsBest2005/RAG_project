@@ -283,7 +283,7 @@ python -m unittest tests.v2.test_tools tests.v2.test_mcp -q
 
 ## 9. 已知限制与后续
 
-1. **没有向量检索**：`mode=vector` 仍回退关键词，等成员四的 `search_v2`/Chroma 接入。
+1. **检索质量受 embedding 限制**：`kb_search` 已接成员四 `search_v2`/Chroma，默认 `hash-256` 向量；真正语义检索需切换 BGE/OpenAI provider。
 2. **工单是 SQLite mock**：没有审批流、通知、附件；真实系统对接需要新的 `TicketBackend`。
 3. **stdio 无鉴权**：进程边界即信任边界；HTTP 传输（P1）必须加 Bearer Token，token 只从环境变量读取。
 4. **MCP 协议手写**：只实现 2024-11-05 的核心方法，未做完整规范一致性认证；接第三方 client 前需做兼容性测试。

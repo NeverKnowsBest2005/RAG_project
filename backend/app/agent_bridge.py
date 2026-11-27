@@ -109,6 +109,163 @@ def _orchestrator() -> Any:
 
 
 # =============================================================================
+# 一·二、Agent v2（memory / 多轮）装配
+# =============================================================================
+
+_ORCHESTRATOR_V2: Any = None
+
+
+def _load_orchestrator_v2() -> Any:
+    _ensure_repo_root_on_path()
+    import agent.orchestrator_v2 as orchestrator_v2
+
+    return orchestrator_v2
+
+
+def _orchestrator_v2() -> Any:
+    global _ORCHESTRATOR_V2
+    if _ORCHESTRATOR_V2 is None:
+        _ORCHESTRATOR_V2 = _load_orchestrator_v2()
+    return _ORCHESTRATOR_V2
+
+
+class _MockAgentLLM:
+    """把 backend 的 mock 函数包成 Agent v2 需要的 chat/iter_chat 对象。"""
+
+    @staticmethod
+    def chat(messages, **kwargs):
+        from .agent_mock_llm import chat as mock_chat
+
+        return mock_chat(messages, **kwargs)
+
+    @staticmethod
+    def iter_chat(messages, **kwargs):
+        from .agent_mock_llm import iter_chat as mock_iter_chat
+
+        return mock_iter_chat(messages, **kwargs)
+
+
+class _BackendAgentLLM:
+    """使用 backend 的 LLM_* 配置，而不是让 Agent 再读一套环境变量。"""
+
+    def __init__(self) -> None:
+        self._settings = get_settings()
+        self._client: Any = None
+        self.model = self._settings.model
+
+    def _get_client(self) -> Any:
+        if self._client is None:
+            from openai import OpenAI
+
+            self._client = OpenAI(
+                api_key=self._settings.api_key,
+                base_url=self._settings.base_url,
+                timeout=self._settings.timeout,
+            )
+        return self._client
+
+    def chat(self, messages, **kwargs):
+        from agent import _env
+
+        return _env.chat(
+            messages,
+            client=self._get_client(),
+            model=self.model,
+            **kwargs,
+        )
+
+    def iter_chat(self, messages, **kwargs):
+        from agent import _env
+
+        return _env.iter_chat(
+            messages,
+            client=self._get_client(),
+            model=self.model,
+            **kwargs,
+        )
+
+
+def _agent_llm() -> Any:
+    return _MockAgentLLM() if get_settings().is_mock else _BackendAgentLLM()
+
+
+def _tool_backend() -> str:
+    import os
+
+    value = (os.getenv("TOOL_BACKEND") or "local").strip().lower()
+    return value if value in {"local", "mcp"} else "local"
+
+
+async def run_qa_v2(
+    question: str,
+    memory_context: Any,
+    top_k: int = 5,
+    *,
+    tool_backend: str | None = None,
+) -> AsyncIterator[QaEvent]:
+    """一次 v2 问答：Agent 负责记忆上下文、工具和引用，bridge 只做事件翻译。"""
+    orchestrator = _orchestrator_v2()
+    backend = tool_backend or _tool_backend()
+    try:
+        events = orchestrator.run_qa_v2(
+            question,
+            memory_context=memory_context,
+            top_k=top_k,
+            tool_backend=backend,
+            llm=_agent_llm(),
+        )
+    except Exception as exc:  # noqa: BLE001 - 参数/装配错误在开流前抛出
+        raise _to_llm_error(exc) from exc
+
+    done_sent = False
+    try:
+        async for item in _aiter_blocking(events):
+            kind = str(getattr(item, "kind", "") or "")
+            data = getattr(item, "data", None)
+            if not isinstance(data, dict):
+                data = {}
+
+            if kind == "token":
+                delta = str(data.get("delta", ""))
+                if delta:
+                    yield QaEvent(
+                        kind="chunk",
+                        chunk=StreamChunk(kind="content", delta=delta),
+                    )
+            elif kind == "memory":
+                yield QaEvent(kind="memory", memory=dict(data))
+            elif kind == "citation":
+                refs = _build_refs(data.get("refs"))
+                if refs:
+                    yield QaEvent(kind="citation", refs=refs)
+            elif kind in {"tool_call", "tool_result"}:
+                yield QaEvent(kind=kind, tool=dict(data))
+            elif kind == "error":
+                yield QaEvent(kind="error", tool=dict(data))
+            elif kind == "done":
+                done_sent = True
+                yield QaEvent(
+                    kind="done",
+                    chunk=StreamChunk(
+                        kind="finish",
+                        finish_reason=str(data.get("finish_reason") or "stop"),
+                    ),
+                )
+    except LLMError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Agent v2 执行中断：%s: %s", type(exc).__name__, exc)
+        raise _to_llm_error(exc) from exc
+
+    if not done_sent:
+        logger.warning("Agent v2 未发送 done 事件，已补发 finish_reason=error")
+        yield QaEvent(
+            kind="done",
+            chunk=StreamChunk(kind="finish", finish_reason="error"),
+        )
+
+
+# =============================================================================
 # 二、同步生成器 → 异步迭代器
 # =============================================================================
 
