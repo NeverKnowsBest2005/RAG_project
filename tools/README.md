@@ -139,3 +139,26 @@ python -m unittest tests.test_05_tools -v
 ```
 
 覆盖：Schema 结构、正常检索、五个错误分支、"永不抛异常"、字段透传不变形。
+
+---
+
+## 6. v2 工具层（成员三）
+
+第二阶段在 v1 之上新增了不破坏旧接口的 v2 注册表和 MCP 后端：
+
+```python
+from tools.function_calling import get_tools_schema_v2, execute_tool_v2
+
+schemas = get_tools_schema_v2()          # 4 个 P0 工具
+result = execute_tool_v2("kb_search", {"query": "年假"})
+```
+
+- 工具：`kb_search`、`kb_get_document`、`ticket_create`、`ticket_query`
+- 后端：`TOOL_BACKEND=local`（默认）或 `mcp`
+- 信封：`ok / tool / data|error / latency_ms / trace_id`
+- 入口：`tools/registry_v2.py`、`tools/kb_tool.py`、`tools/ticket_tools.py`
+- MCP：`mcp_server/`、`tools/mcp_client.py`
+- 审计：`tools/audit.py`，默认 `data/audit/mcp.jsonl`
+- 详细设计、错误码、降级和测试：[docs/MCP方案.md](../docs/MCP方案.md)
+
+v1 的 `TOOLS_SCHEMA` / `execute_tool` 保持不变，旧 Agent 和旧测试继续使用。

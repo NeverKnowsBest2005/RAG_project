@@ -191,3 +191,37 @@ def execute_tool(name: str, args: Any) -> dict[str, Any]:
     except Exception:  # noqa: BLE001 - 最后一道保险
         logger.exception("工具层内部异常（name=%r）", name)
         return _fail(name, CODE_RETRIEVAL_ERROR, "工具层内部异常", started)
+
+
+# =============================================================================
+# v2 适配（M3-01）
+#
+# 旧入口保持原样；Agent v2 / MCP server 通过下面两个函数消费 v2 注册表。
+# 采用延迟导入，避免 tools.function_calling -> tools.kb_tool -> 本模块形成环。
+# =============================================================================
+
+
+def get_tools_schema_v2(namespace: str | None = None) -> list[dict[str, Any]]:
+    """返回 v2 工具 schema（OpenAI function calling 格式）。"""
+    from tools import registry_v2
+
+    return registry_v2.get_tools_schema_v2(namespace=namespace)
+
+
+def get_mcp_tools_v2(namespace: str | None = None) -> list[dict[str, Any]]:
+    """返回 v2 工具定义（MCP tools/list 格式）。"""
+    from tools import registry_v2
+
+    return registry_v2.get_mcp_tools_v2(namespace=namespace)
+
+
+def execute_tool_v2(
+    name: str,
+    args: Any,
+    *,
+    context: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """执行 v2 工具；永不抛异常，返回统一信封。"""
+    from tools import registry_v2
+
+    return registry_v2.execute_tool_v2(name, args, context=context)

@@ -12,6 +12,9 @@ from tools.function_calling import (
     KB_SEARCH,
     TOOLS_SCHEMA,
     execute_tool,
+    execute_tool_v2,
+    get_mcp_tools_v2,
+    get_tools_schema_v2,
 )
 from tools.registry import get_tool, get_tools_schema, register_tool, tool_names
 
@@ -19,8 +22,11 @@ __all__ = [
     "KB_SEARCH",
     "TOOLS_SCHEMA",
     "execute_tool",
+    "execute_tool_v2",
+    "get_mcp_tools_v2",
     "get_tool",
     "get_tools_schema",
+    "get_tools_schema_v2",
     "register_tool",
     "tool_names",
 ]
