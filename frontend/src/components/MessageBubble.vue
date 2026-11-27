@@ -15,24 +15,124 @@ const props = defineProps({
     required: true,
   },
 })
-const emit = defineEmits(['retry'])
+const emit = defineEmits([
+  'retry',
+  'open-citation'
+])
 
 const isUser = computed(() => props.message.role === 'user')
 const isLoading = computed(() => props.message.role === 'bot' && props.message.status === 'loading')
 const isError = computed(() => props.message.role === 'bot' && props.message.status === 'error')
-const hasSources = computed(
-  () => props.message.role === 'bot' && Array.isArray(props.message.sources) && props.message.sources.length > 0,
-)
+const showSources = computed(() => props.message.role === 'bot' && props.message.sources && props.message.sources.length > 0)
 
 const onRetry = () => emit('retry', props.message)
 
-// 流式过程中每个 token 都会重算一次 Markdown，开销可接受；
-// 但必须经过 DOMPurify，防止模型输出里的 <script> 被注入。
+function onOpenCitation(source) {
+  emit('open-citation', source)
+}
+
+
 const renderMdHtml = computed(() => {
   const text = props.message.content || ''
-  return DOMPurify.sanitize(marked.parse(text))
+  const raw = marked.parse(text)
+
+  // 保留安全过滤
+  const safeHtml = DOMPurify.sanitize(raw)
+
+  const container = document.createElement('div')
+  container.innerHTML = safeHtml
+
+  const refs = new Set(
+    (props.message.sources || []).map(
+      source => String(source.ref_id)
+    )
+  )
+
+  // 仅处理普通正文中的引用，不修改代码块和链接
+  const walker = document.createTreeWalker(
+    container,
+    NodeFilter.SHOW_TEXT
+  )
+
+  const nodes = []
+  let node
+
+  while ((node = walker.nextNode())) {
+    if (!node.parentElement?.closest(
+      'pre, code, a, button'
+    )) {
+      nodes.push(node)
+    }
+  }
+
+  for (const textNode of nodes) {
+    const value = textNode.textContent || ''
+    const pattern = /\[(\d+)\]/g
+    const fragment = document.createDocumentFragment()
+
+    let last = 0
+    let match
+
+    while ((match = pattern.exec(value))) {
+      fragment.append(
+        document.createTextNode(
+          value.slice(last, match.index)
+        )
+      )
+
+      if (refs.has(match[1])) {
+        const button = document.createElement('button')
+        button.type = 'button'
+        button.className = 'inline-citation'
+        button.dataset.refId = match[1]
+        button.textContent = match[0]
+        button.title = '查看引用来源'
+        fragment.append(button)
+      } else {
+        // 未匹配到真实引用时保留原文字
+        fragment.append(
+          document.createTextNode(match[0])
+        )
+      }
+
+      last = pattern.lastIndex
+    }
+
+    if (last > 0) {
+      fragment.append(
+        document.createTextNode(value.slice(last))
+      )
+
+      textNode.replaceWith(fragment)
+    }
+  }
+
+  return container.innerHTML
 })
+
+function handleCitationClick(event) {
+  const target = event.target
+
+  if (!(target instanceof Element)) return
+
+  const button = target.closest(
+    'button.inline-citation[data-ref-id]'
+  )
+
+  if (!button) return
+
+  const refId = button.dataset.refId
+
+  const source = (props.message.sources || []).find(
+    item => String(item.ref_id) === refId
+  )
+
+  if (source) {
+    emit('open-citation', source)
+  }
+}
 </script>
+
 
 <template>
   <div class="bubble-row" :class="isUser ? 'is-user' : 'is-bot'">
@@ -43,37 +143,77 @@ const renderMdHtml = computed(() => {
     <div class="bubble-content">
       <!-- 气泡主体 -->
       <div class="bubble" :class="isUser ? 'bubble-user' : 'bubble-bot'">
-        <!-- 用户消息 -->
-        <span v-if="isUser" class="bubble-text">{{ message.content }}</span>
+        <!-- 用户消息直接显示 -->
+        <template v-if="isUser">
+          <span class="bubble-text">{{ message.content }}</span>
+        </template>
 
         <!-- 机器人消息 -->
         <template v-else>
-          <!-- 尚无文本时的加载态 -->
+        
+<div
+  v-if="message.memory?.compressed"
+  class="memory-notice"
+>
+  🧠 已压缩历史上下文
+  <span v-if="message.memory.kept_turns != null">
+    · 保留最近 {{ message.memory.kept_turns }} 轮
+  </span>
+</div>
+
+<div
+  v-if="message.memory?.applied_preferences?.length"
+  class="memory-notice"
+>
+  已应用偏好：
+  {{ message.memory.applied_preferences.join('、') }}
+</div>
+
+<div
+  v-if="message.toolStatus"
+  class="tool-notice"
+  role="status"
+>
+  {{ message.toolStatus }}
+</div>
+          <!-- 加载中（尚无文本）-->
           <div v-if="isLoading && !message.content" class="loading-dots">
             <span></span><span></span><span></span>
           </div>
 
-          <!-- 流式文本（Markdown 渲染） -->
+          <!-- 流式文本 Markdown渲染 -->
           <div v-else class="bubble-text">
-            <div class="md-body" v-html="renderMdHtml"></div>
-            <span v-if="isLoading" class="cursor-blink">▋</span>
+            <div
+              class="md-body"
+              v-html="renderMdHtml"
+              @click="handleCitationClick"
+            ></div>
+             <span v-if="isLoading" class="cursor-blink">▋</span>
+          </div>
+          <div
+            v-for="(warning, i) in (message.warnings || [])"
+            :key="i"
+            class="warning-notice"
+          >
+            ⚠ {{ warning }}
           </div>
 
-          <!-- 检索中的临时状态（不进入 content） -->
-          <div v-if="isLoading && message.toolStatus" class="tool-status">
-            <span class="tool-spinner"></span>{{ message.toolStatus }}
-          </div>
 
-          <!-- 错误态 -->
+          <!-- 错误状态 -->
           <div v-if="isError" class="error-box">
             <div class="error-text">⚠ {{ message.error }}</div>
-            <button class="retry-btn" type="button" @click="onRetry">重新提问</button>
+            <button class="retry-btn" @click="onRetry">重新提问</button>
           </div>
         </template>
       </div>
 
-      <!-- 引用来源（仅机器人、有引用、且不是错误态时展示） -->
-      <SourcePanel v-if="hasSources && !isError" :sources="message.sources" :loading="isLoading" />
+      <!-- 引用来源面板（仅 bot 且有来源时）-->
+      <SourcePanel
+        v-if="showSources && !isError"
+        :sources="message.sources"
+        :loading="isLoading"
+        @open-citation="onOpenCitation"
+      />
     </div>
   </div>
 </template>
@@ -141,6 +281,9 @@ const renderMdHtml = computed(() => {
 .bubble-text {
   white-space: normal;
 }
+.whitespace-pre-wrap {
+  white-space: pre-wrap;
+}
 
 /* 流式光标 */
 .cursor-blink {
@@ -174,27 +317,6 @@ const renderMdHtml = computed(() => {
   40% { transform: scale(1); opacity: 1; }
 }
 
-/* 检索中状态 */
-.tool-status {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--color-text-muted);
-}
-.tool-spinner {
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--color-border);
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: spin 0.7s linear infinite;
-}
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
 /* 错误状态 */
 .error-box {
   display: flex;
@@ -220,8 +342,7 @@ const renderMdHtml = computed(() => {
   background: var(--color-error);
   color: #fff;
 }
-
-/* ---- Markdown 渲染样式 ---- */
+/* ---- Markdown渲染样式 ---- */
 .md-body {
   line-height: 1.7;
 }
@@ -233,24 +354,65 @@ const renderMdHtml = computed(() => {
 }
 .md-body :deep(h3) {
   font-size: 15px;
-  border-left: 3px solid #4285f4;
-  padding-left: 8px;
+  border-left:3px solid #4285f4;
+  padding-left:8px;
 }
 .md-body :deep(p) {
-  margin: 4px 0;
+  margin:4px 0;
 }
 .md-body :deep(strong) {
-  font-weight: 600;
+  font-weight:600;
 }
-.md-body :deep(ul),
-.md-body :deep(ol) {
-  padding-left: 22px;
-  margin: 6px 0;
+.md-body :deep(ul), .md-body :deep(ol) {
+  padding-left:22px;
+  margin:6px 0;
 }
 .md-body :deep(code) {
-  background: #f1f3f4;
+  background:#f1f3f4;
   padding: 2px 4px;
-  border-radius: 4px;
-  font-family: monospace;
+  border-radius:4px;
+  font-family:monospace;
 }
+.memory-notice,
+.tool-notice {
+  padding: 6px 10px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: #475569;
+  background: #f1f5f9;
+}
+
+.memory-notice {
+  background: #eff6ff;
+  color: #2563eb;
+}
+
+.warning-notice {
+  padding: 8px 10px;
+  margin-top: 8px;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+  border-radius: 6px;
+  color: #92400e;
+  font-size: 12px;
+}
+.md-body :deep(.inline-citation) {
+  display: inline;
+  padding: 1px 5px;
+  margin: 0 2px;
+  border: none;
+  border-radius: 4px;
+  background: #dbeafe;
+  color: #1d4ed8;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.md-body :deep(.inline-citation:hover) {
+  background: #bfdbfe;
+  text-decoration: underline;
+}
+
 </style>

@@ -10,11 +10,12 @@
   },
   "dependencies": {
     "dompurify": "^3.4.17",
+    "lucide-vue-next": "^1.0.0",
     "marked": "^18.1.2",
     "vue": "^3.4.21"
   },
   "devDependencies": {
     "@vitejs/plugin-vue": "^5.0.4",
-    "vite": "^5.4.21"
+    "vite": "^5.2.0"
   }
 }

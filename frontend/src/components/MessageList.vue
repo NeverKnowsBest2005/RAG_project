@@ -10,8 +10,16 @@ defineProps({
 })
 
 // 转发重试事件
-const emit = defineEmits(['retry'])
+const emit = defineEmits([
+  'retry',
+  'open-citation'
+])
 const onRetry = (msg) => emit('retry', msg)
+
+function onOpenCitation(source) {
+  emit('open-citation', source)
+}
+
 </script>
 
 <template>
@@ -29,6 +37,7 @@ const onRetry = (msg) => emit('retry', msg)
       :key="msg.id"
       :message="msg"
       @retry="onRetry"
+      @open-citation="onOpenCitation"
     />
   </div>
 </template>

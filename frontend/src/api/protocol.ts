@@ -1,150 +1,208 @@
 // src/api/protocol.ts
+// RAG streaming protocol v2 (compatible with existing v1 handlers).
+import { API_BASE, DEMO_USER_ID } from './client'
+
 export interface Citation {
-  ref_id: number;
-  chunk_id: string;
-  doc_name: string;
-  chunk_index: number;
-  score: number;
-  source_path: string;
-  start_line: number;
-  text?: string;
+  ref_id: number
+  chunk_id: string
+  doc_name: string
+  chunk_index: number
+  score: number
+  source_path?: string
+  start_line?: number | null
+  end_line?: number | null
+  text?: string
+  doc_id?: string
+  page_no?: number | null
+  locator?: { type: 'page'; page_no: number } | {
+    type: 'line'; start_line: number; end_line?: number
+  }
+}
+
+export interface MemoryEvent {
+  compressed: boolean
+  summary_tokens?: number
+  kept_turns?: number
+  applied_preferences?: string[]
 }
 
 export type StreamEvent =
-  | { type: 'start'; message_id: string; session_id: string }
+  | { type: 'start'; message_id: string; session_id: string; contract_version?: string }
+  | { type: 'memory' } & MemoryEvent
   | { type: 'token'; delta: string }
   | { type: 'tool_call'; tool: string; args: Record<string, unknown>; call_id: string }
-  | { type: 'tool_result'; ok: boolean; hit_count?: number; latency_ms?: number }
+  | {
+      type: 'tool_result'
+      tool?: string
+      call_id?: string
+      ok: boolean
+      hit_count?: number
+      latency_ms?: number
+    }
   | { type: 'citation'; refs: Citation[] }
   | { type: 'error'; code: string; message: string; fatal: boolean }
-  | { type: 'done'; finish_reason: string };
+  | { type: 'done'; finish_reason: string; session_id?: string; message_id?: string;
+      usage?: { prompt_tokens?: number; completion_tokens?: number } }
 
 export interface StreamHandlers {
-  onStart?: (e: Extract<StreamEvent, { type: 'start' }>) => void;
-  onDelta?: (delta: string) => void;
-  onToolCall?: (e: Extract<StreamEvent, { type: 'tool_call' }>) => void;
-  onToolResult?: (e: Extract<StreamEvent, { type: 'tool_result' }>) => void;
-  onCitation?: (refs: Citation[]) => void;
-  onError?: (code: string, message: string) => void;
-  onDone?: (finishReason: string) => void;
+  onStart?: (e: Extract<StreamEvent, { type: 'start' }>) => void
+  onMemory?: (e: MemoryEvent) => void
+  onDelta?: (delta: string) => void
+  onToolCall?: (e: Extract<StreamEvent, { type: 'tool_call' }>) => void
+  onToolResult?: (e: Extract<StreamEvent, { type: 'tool_result' }>) => void
+  onCitation?: (refs: Citation[]) => void
+  // The third argument is optional for backward compatibility.
+  onError?: (code: string, message: string, fatal?: boolean) => void
+  onDone?: (finishReason: string, event?: Extract<StreamEvent, { type: 'done' }>) => void
 }
 
-const BASE = import.meta.env.VITE_API_BASE ?? 'http://127.0.0.1:8000';
+export interface ChatOptions {
+  sessionId?: string
+  userId?: string
+  signal?: AbortSignal
+  topK?: number
+}
 
-/** 把一帧文本（不含空行）解析成事件对象；无法解析返回 null。 */
+// Supports CRLF and multi-line SSE data; unknown events are ignored.
 function parseFrame(frame: string): StreamEvent | null {
-  let name = '';
-  const dataLines: string[] = [];
-  for (const raw of frame.split('\n')) {
-    const line = raw.replace(/\r$/, '');
-    if (!line || line.startsWith(':')) continue;
-    if (line.startsWith('event:')) name = line.slice(6).trim();
-    else if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''));
+  let name = ''
+  const dataLines: string[] = []
+  for (const line of frame.split('\n')) {
+    if (!line || line.startsWith(':')) continue
+    if (line.startsWith('event:')) name = line.slice(6).trim()
+    else if (line.startsWith('data:')) dataLines.push(line.slice(5).replace(/^ /, ''))
   }
-  if (!name || dataLines.length === 0) return null;
+  if (!name || !dataLines.length) return null
 
-  let data: any;
+  let data: unknown
   try {
-    data = JSON.parse(dataLines.join('\n'));
+    data = JSON.parse(dataLines.join('\n'))
   } catch {
-    return null; // 单帧解析失败不中断整条流
+    return null
   }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null
 
   switch (name) {
-    case 'start':       return { type: 'start', ...data };
-    case 'token':       return { type: 'token', ...data };
-    case 'tool_call':   return { type: 'tool_call', ...data };
-    case 'tool_result': return { type: 'tool_result', ...data };
-    case 'citation':    return { type: 'citation', ...data };
-    case 'error':       return { type: 'error', ...data };
-    case 'done':        return { type: 'done', ...data };
-    default:            return null; // 未知事件忽略，保证向后兼容
+    case 'start':
+    case 'memory':
+    case 'token':
+    case 'tool_call':
+    case 'tool_result':
+    case 'citation':
+    case 'error':
+    case 'done':
+      return { ...data, type: name } as StreamEvent
+    default:
+      return null
   }
 }
 
-/**
- * 发起一次流式问答。返回一个 abort 函数。
- */
 export function streamChat(
   question: string,
   handlers: StreamHandlers,
-  opts: { sessionId?: string; signal?: AbortSignal } = {},
+  opts: ChatOptions = {},
 ): () => void {
-  const controller = new AbortController();
-  const signal = opts.signal ?? controller.signal;
+  const controller = new AbortController()
+  const relayAbort = () => controller.abort()
+  if (opts.signal?.aborted) controller.abort()
+  else opts.signal?.addEventListener('abort', relayAbort, { once: true })
 
-  (async () => {
-    let sawDone = false;
-    let sawFatal = false;
-
+  void (async () => {
+    let sawDone = false
+    let sawFatal = false
     try {
-      const resp = await fetch(`${BASE}/api/chat`, {
+      const response = await fetch(`${API_BASE}/api/chat`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json; charset=utf-8', Accept: 'text/event-stream' },
-        body: JSON.stringify({ question, session_id: opts.sessionId }),
-        signal,
-      });
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          Accept: 'text/event-stream',
+          'X-User-Id': opts.userId || DEMO_USER_ID,
+        },
+        body: JSON.stringify({
+          question,
+          user_id: opts.userId || DEMO_USER_ID,
+          ...(opts.sessionId ? { session_id: opts.sessionId } : {}),
+          ...(opts.topK !== undefined ? { top_k: opts.topK } : {}),
+          stream: true,
+        }),
+        signal: controller.signal,
+      })
 
-      // —— 错误路径 A：非 2xx，响应体是 JSON ——
-      if (!resp.ok) {
-        const body = await resp.json().catch(() => ({}));
-        // 容错：契约是 {error:{code,message}}，也兼容平铺的 {code,message}
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}))
         handlers.onError?.(
-          body?.error?.code ?? body?.code ?? `HTTP_${resp.status}`,
+          body?.error?.code ?? body?.code ?? `HTTP_${response.status}`,
           body?.error?.message ?? body?.message ?? '请求失败',
-        );
-        return;
+          true,
+        )
+        return
       }
-      if (!resp.body) {
-        handlers.onError?.('NO_BODY', '服务未返回流式响应');
-        return;
+      if (!response.body) {
+        handlers.onError?.('NO_BODY', '服务未返回流式响应', true)
+        return
       }
 
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder('utf-8');
-      let buffer = '';
+      const reader = response.body.getReader()
+      const decoder = new TextDecoder('utf-8')
+      let buffer = ''
+      let stopped = false
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        let idx = buffer.indexOf('\n\n');
-        while (idx !== -1) {
-          const frame = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
-          const ev = parseFrame(frame);
-
-          if (ev) {
-            switch (ev.type) {
-              case 'start':       handlers.onStart?.(ev); break;
-              case 'token':       handlers.onDelta?.(ev.delta); break;
-              case 'tool_call':   handlers.onToolCall?.(ev); break;
-              case 'tool_result': handlers.onToolResult?.(ev); break;
-              case 'citation':    handlers.onCitation?.(ev.refs); break;
-              case 'error':
-                sawFatal = sawFatal || ev.fatal;
-                handlers.onError?.(ev.code, ev.message); // —— 错误路径 B ——
-                break;
-              case 'done':
-                sawDone = true;
-                handlers.onDone?.(ev.finish_reason);
-                break;
+      const dispatch = (raw: string) => {
+        const event = parseFrame(raw)
+        if (!event || stopped) return
+        switch (event.type) {
+          case 'start': handlers.onStart?.(event); break
+          case 'memory': handlers.onMemory?.(event); break
+          case 'token': handlers.onDelta?.(event.delta); break
+          case 'tool_call': handlers.onToolCall?.(event); break
+          case 'tool_result': handlers.onToolResult?.(event); break
+          case 'citation': handlers.onCitation?.(event.refs); break
+          case 'error':
+            handlers.onError?.(event.code, event.message, !!event.fatal)
+            if (event.fatal) {
+              sawFatal = true
+              stopped = true
+              void reader.cancel().catch(() => {})
             }
-          }
-          idx = buffer.indexOf('\n\n');
+            break
+          case 'done':
+            sawDone = true
+            stopped = true
+            handlers.onDone?.(event.finish_reason, event)
+            break
         }
       }
 
-      // —— 兜底：流结束了，但既没 done 也没有致命错误 ——
-      if (!sawDone && !sawFatal) {
-        handlers.onError?.('STREAM_INCOMPLETE', '回答中断，请重试');
+      while (!stopped) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+        let sep = buffer.indexOf('\n\n')
+        while (sep >= 0 && !stopped) {
+          dispatch(buffer.slice(0, sep))
+          buffer = buffer.slice(sep + 2)
+          sep = buffer.indexOf('\n\n')
+        }
       }
-    } catch (err: any) {
-      if (err?.name === 'AbortError') return; // 用户主动停止，不算错误
-      handlers.onError?.('NETWORK_ERROR', err?.message ?? '网络异常');
-    }
-  })();
 
-  return () => controller.abort();
+      if (!stopped) {
+        buffer += decoder.decode()
+        if (buffer.trim()) dispatch(buffer)
+      }
+      if (!sawDone && !sawFatal && !controller.signal.aborted) {
+        handlers.onError?.('STREAM_INCOMPLETE', '回答中断，请重试', true)
+      }
+    } catch (error: unknown) {
+      if (controller.signal.aborted || (error as Error)?.name === 'AbortError') return
+      handlers.onError?.(
+        'NETWORK_ERROR',
+        (error as Error)?.message || '网络异常',
+        true,
+      )
+    } finally {
+      opts.signal?.removeEventListener('abort', relayAbort)
+    }
+  })()
+
+  return () => controller.abort()
 }
