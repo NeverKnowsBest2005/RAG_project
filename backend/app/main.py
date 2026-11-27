@@ -1,20 +1,20 @@
-"""HTTP 层（v1.1）：只负责收 JSON、校验、拼 SSE 帧、感知断连、发心跳。
+"""HTTP 层（v2.0）：JSON 校验、会话解析、SSE 编码、心跳与消息落库。
 
-不包含任何模型逻辑；模型调用一律经过 agent_bridge → llm。
+不包含模型/检索逻辑；模型调用一律经过 agent_bridge → llm。
 
-v1.1 关键点：
-- 事件名对齐接口规范：start / token / citation / done / error（不再叫 meta / answer_chunk / sources）
-- start 必须第一帧，带 message_id / session_id / contract_version
-- citation 只有 refs 非空时才发，载荷是 {"refs": [...]}
-- error 事件统一带 fatal；开流后异常只能走 error 事件
-- 空闲超过 15s 发 SSE 注释心跳帧（with_heartbeat）
-- 新增 GET /health；参数错误 400 + EMPTY_QUESTION / QUESTION_TOO_LONG / INVALID_PARAMS
+v2.0 关键点：
+- start / memory / citation / token / done 顺序对齐契约 v2；
+- start 带 session_id / message_id / user_id / contract_version="2.0"；
+- 会话不存在时自动创建游客会话；user_id 缺省 demo-user；
+- 用户与助手消息写入 messages 表，引用随助手消息保存；
+- 旧 /api/chat 不传 user_id/session_id 仍可用。
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import sqlite3
 import sys
 import uuid
 from collections.abc import AsyncIterator
@@ -31,7 +31,7 @@ for _stream in (sys.stdout, sys.stderr):
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import __version__
 from .agent_bridge import run_qa
@@ -41,8 +41,17 @@ from .config import (
     describe_effective_config,
     get_settings,
 )
-from .db import document_counts, init_db
-from .errors import ErrorCode, LLMError, register_exception_handlers
+from .db import (
+    create_message,
+    create_session,
+    document_counts,
+    get_session,
+    init_db,
+    list_messages,
+    list_preferences,
+)
+from .errors import ErrorCode, LLMError, error_body, register_exception_handlers
+from .jobs import start_worker, stop_worker
 from .routers.documents import router as documents_router
 from .routers.jobs import router as jobs_router
 from .routers.preferences import router as preferences_router
@@ -91,10 +100,12 @@ async def lifespan(app: FastAPI):
     _print_banner(settings)
 
     init_db()
+    start_worker()
     await init_client()
     try:
         yield
     finally:
+        stop_worker()
         await aclose_client()
 
 
@@ -142,7 +153,7 @@ def _llm_reachable() -> bool:
     return bool(settings.has_key and settings.endpoint)
 
 
-@app.get("/health", summary="健康检查（契约 v1.1 §12）")
+@app.get("/health", summary="健康检查（契约 v2.0 §6）")
 async def health() -> dict:
     settings = get_settings()
 
@@ -158,6 +169,7 @@ async def health() -> dict:
     return {
         "status": "ok" if database == "ok" else "degraded",
         "contract_version": CONTRACT_VERSION,
+        "min_client_version": "1.1",
         "kb_loaded": _kb_loaded(),
         "llm_reachable": _llm_reachable(),
         "mode": settings.mode,
@@ -168,7 +180,80 @@ async def health() -> dict:
     }
 
 
-async def _collect_response(req: ChatRequest, message_id: str, session_id: str) -> ChatResponse:
+def _session_error() -> JSONResponse:
+    return JSONResponse(
+        status_code=404,
+        content=error_body("SESSION_NOT_FOUND", "会话不存在或无权访问"),
+    )
+
+
+def _resolve_session(req: ChatRequest) -> tuple[str, str] | JSONResponse:
+    """返回 (session_id, user_id)；无效/越权会话返回 404 JSON。"""
+    init_db()
+    user_id = (req.user_id or "demo-user").strip() or "demo-user"
+    requested = req.effective_session_id
+
+    if requested:
+        session = get_session(requested)
+        if session is not None:
+            if session["deleted_at"] or session["user_id"] != user_id:
+                return _session_error()
+            return requested, user_id
+        try:
+            create_session(user_id, "游客会话", session_id=requested)
+        except sqlite3.IntegrityError:
+            # 并发创建同一 session_id：重新读一次，成功则复用。
+            session = get_session(requested)
+            if session is None or session["deleted_at"] or session["user_id"] != user_id:
+                return _session_error()
+        return requested, user_id
+
+    session = create_session(user_id, "游客会话")
+    return session["session_id"], user_id
+
+
+def _memory_payload(session_id: str, user_id: str) -> dict[str, object] | None:
+    """加载平台侧可见记忆元数据；Agent v2 接入前只做“已加载”标记。"""
+    items, total = list_messages(session_id, limit=6, offset=0)
+    if total > 6:
+        items, _ = list_messages(session_id, limit=6, offset=total - 6)
+    preferences = list_preferences(user_id)
+    if not items and not preferences:
+        return None
+    return {
+        "compressed": False,
+        "summary_tokens": 0,
+        "kept_turns": min(sum(1 for item in items if item["role"] == "user"), 6),
+        "applied_preferences": [item["key"] for item in preferences],
+    }
+
+
+def _save_message(
+    message_id: str,
+    session_id: str,
+    role: str,
+    content: str,
+    refs: list[CitationRef] | None = None,
+) -> None:
+    try:
+        create_message(
+            message_id,
+            session_id,
+            role,
+            content,
+            [ref.model_dump() for ref in (refs or [])],
+        )
+    except Exception:  # noqa: BLE001
+        # 持久化失败不能反向打断已经生成的回答；只记录日志。
+        logger.exception("消息落库失败 session_id=%s message_id=%s", session_id, message_id)
+
+
+async def _collect_response(
+    req: ChatRequest,
+    message_id: str,
+    session_id: str,
+    user_id: str,
+) -> ChatResponse:
     """非流式（可选调试接口）：聚合整段答案后一次性返回。"""
     parts: list[str] = []
     refs: list[CitationRef] = []
@@ -183,11 +268,14 @@ async def _collect_response(req: ChatRequest, message_id: str, session_id: str) 
         elif event.kind == "citation":
             refs = event.refs
 
+    answer = "".join(parts)
+    _save_message(message_id, session_id, "assistant", answer, refs)
     return ChatResponse(
-        answer="".join(parts),
+        answer=answer,
         refs=refs,
         message_id=message_id,
         session_id=session_id,
+        user_id=user_id,
     )
 
 
@@ -196,16 +284,25 @@ async def _stream_events(
     req: ChatRequest,
     session_id: str,
     message_id: str,
+    user_id: str,
+    memory: dict[str, object] | None,
 ) -> AsyncIterator[str]:
-    """把编排层事件编码为 v1.1 SSE 帧。"""
+    """把编排层事件编码为 v2.0 SSE 帧。"""
     yield sse_event(
         "start",
         {
             "message_id": message_id,
             "session_id": session_id,
+            "user_id": user_id,
             "contract_version": CONTRACT_VERSION,
         },
     )
+    if memory:
+        yield sse_event("memory", memory)
+
+    parts: list[str] = []
+    refs: list[CitationRef] = []
+    done_sent = False
 
     try:
         async for event in run_qa(req.question, req.history, req.top_k):
@@ -215,12 +312,12 @@ async def _stream_events(
 
             if event.kind == "chunk" and event.chunk is not None:
                 if event.chunk.kind == "content":
+                    parts.append(event.chunk.delta)
                     yield sse_event("token", {"delta": event.chunk.delta})
                 # 模型层的 tool_call 增量是流式碎片，不对外暴露；
                 # 已解析好的工具调用走下面的 kind="tool_call" 统一事件。
 
             elif event.kind == "tool_call":
-                # v1.2：前端据此显示「正在检索知识库…」
                 yield sse_event("tool_call", event.tool or {})
 
             elif event.kind == "tool_result":
@@ -231,8 +328,9 @@ async def _stream_events(
                 yield sse_event("error", event.tool or {})
 
             elif event.kind == "citation":
-                # 契约 §4.2：没有引用就不要发 citation，refs 必须非空
+                # 契约 §6.4：citation 必须在第一个 token 之前；refs 非空才发。
                 if event.refs:
+                    refs = event.refs
                     yield sse_event(
                         "citation",
                         {"refs": [ref.model_dump() for ref in event.refs]},
@@ -242,7 +340,16 @@ async def _stream_events(
                 finish_reason = (
                     event.chunk.finish_reason if event.chunk is not None else "stop"
                 )
-                yield sse_event("done", {"finish_reason": finish_reason or "stop"})
+                _save_message(message_id, session_id, "assistant", "".join(parts), refs)
+                done_sent = True
+                yield sse_event(
+                    "done",
+                    {
+                        "finish_reason": finish_reason or "stop",
+                        "session_id": session_id,
+                        "message_id": message_id,
+                    },
+                )
 
     except LLMError as exc:
         logger.warning("模型调用失败 code=%s message=%s", exc.code.value, exc.message)
@@ -260,19 +367,30 @@ async def _stream_events(
                 "fatal": True,
             },
         )
+    finally:
+        # 客户端断连/致命异常时也保留已生成的部分，避免会话里“用户问过但没回答”。
+        if not done_sent and (parts or refs):
+            _save_message(message_id, session_id, "assistant", "".join(parts), refs)
 
 
 @app.post("/api/chat", summary="问答接口（SSE 流式；stream=false 为调试接口）")
 async def chat(req: ChatRequest, request: Request):
-    session_id = req.effective_session_id or str(uuid.uuid4())
+    resolved = _resolve_session(req)
+    if isinstance(resolved, JSONResponse):
+        return resolved
+    session_id, user_id = resolved
+
+    # 先取记忆元数据（此时尚未写入本轮 user），再写 user 消息。
+    memory = _memory_payload(session_id, user_id)
+    _save_message(f"u-{uuid.uuid4().hex[:12]}", session_id, "user", req.question)
     message_id = _new_message_id()
 
     if not req.stream:
-        return await _collect_response(req, message_id, session_id)
+        return await _collect_response(req, message_id, session_id, user_id)
 
     return StreamingResponse(
         with_heartbeat(
-            _stream_events(request, req, session_id, message_id),
+            _stream_events(request, req, session_id, message_id, user_id, memory),
             interval=HEARTBEAT_INTERVAL_SEC,
         ),
         media_type="text/event-stream",

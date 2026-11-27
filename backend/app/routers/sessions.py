@@ -132,7 +132,7 @@ async def get_session_messages(
                     "message_id": item["message_id"],
                     "role": item["role"],
                     "content": item["content"],
-                    "refs": [],
+                    "refs": item.get("refs", []),
                     "created_at": item["created_at"],
                 }
                 for item in items

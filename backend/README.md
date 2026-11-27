@@ -65,16 +65,27 @@ UPLOAD_MAX_MB=50
 # UPLOAD_ALLOWED_EXT=.md,.txt,.pdf,.docx,.html
 ```
 
-### 0.5 未完成
+### 0.5 当前能力与剩余依赖
 
-| 项 | 原因 |
+已实现：
+
+- 单进程 `ThreadPoolExecutor` 任务队列：`queued → parsing → chunking → embedding → indexing → ready | failed`，`deleting` 任务异步清理文件/chunk；不可重试错误直接失败，可重试错误最多 2 次，启动时把 `processing` 任务重新入队。
+- 文本类 md/txt/html 的本地兜底入库：调用 `retrieval.chunker.split_document`，chunk 写入 `data/chunks/{doc_id}.json`，文档置 `ready`；`embedding_model=local-chunker`。
+- `/content` 仅服务 `ready` 文档；PDF 指定页需要可选的 `pypdf`，DOCX 文本需要可选的 `python-docx`，缺失时返回 409 `CONTENT_UNAVAILABLE`，不会伪装成功。
+- `/file` 仅服务 `ready` 的 PDF，返回 `inline` + `X-Content-Type-Options: nosniff`。
+- SSE v2：`start(user_id, contract_version=2.0) → memory? → tool_call/tool_result* → citation → token* → done`；用户/助手消息落 `messages` 表，`citation` 的 ref 支持 `doc_id/end_line/page_no/locator`。
+- `/health` 增加 `min_client_version`，并持续返回 `database/vector_store/mcp/documents` 子状态。
+
+仍依赖其他成员：
+
+| 项 | 依赖 |
 |---|---|
-| 入库任务队列（阶段推进、进度、重试、恢复） | 依赖解析模块 `ingest_document()` 签名 |
-| 删除时清理向量 | 向量库由检索模块维护 |
-| `/content` 的 `page` 参数、PDF/DOCX 文本提取 | 依赖解析模块 |
-| SSE 记忆桥接（`memory` 事件、消息落库） | 依赖记忆模块上下文结构 |
+| 向量化、Chroma 检索、删除时清理向量 | 成员四提供 `ingest_document()` / 向量后端后替换 `app/ingest.py` 的本地 chunk 兜底 |
+| PDF/DOCX 完整解析质量、页码定位 | 成员四解析器；装 `pypdf` / `python-docx` 可临时启用文本提取 |
+| `memory` 事件的压缩/偏好推断 | 成员五 `memory/`；当前后端只提供最近消息/偏好摘要骨架 |
+| `vector_store` / `mcp` 健康子状态 | 成员四 / 成员三接入后替换 `disabled` |
 
-对应现状：任务停在 `queued`；`/file` 不限制 `ready`（当前没有 ready 文档）；`/health` 的 `vector_store`、`mcp` 固定为 `disabled`。
+> 本地 chunk 文件只是给成员四的交接产物，不等于向量入库；F2 的 Chroma 检索仍以成员四交付为准。
 
 ---
 
@@ -111,7 +122,7 @@ python -m uvicorn backend.app.main:app --host 0.0.0.0 --port 8000
 
 ```text
 ========================================================
- RAG Chat API v0.2.0 启动自检（契约 v1.1）
+ RAG Chat API v0.2.0 启动自检（契约 v2.0）
   Python        3.12.14
   模式          mock
   供应商        deepseek
@@ -132,7 +143,7 @@ POST http://localhost:8000/api/documents  上传文档（v2）
 ```
 其余 v2 接口（文档管理、任务、会话、偏好）见第 0 节。
 
-`/docs`、`/redoc`、`/openapi.json` 已关闭（访问返回 404），接口契约以 [`docs/api.md`](docs/api.md) 为准，调试用 `curl` 或 `scripts/smoke_test.sh`。
+`/docs`、`/redoc`、`/openapi.json` 已关闭（访问返回 404）。v1 字段字典见 [`docs/api.md`](docs/api.md)，v2 平台接口/SSE 见 [`../docs/接口规范-v2.md`](../docs/接口规范-v2.md)。调试用 `curl` 或 `scripts/smoke_test.sh`。
 
 ## 3. 三种运行模式
 
@@ -189,7 +200,7 @@ bash backend/scripts/smoke_test.sh
 
 冒烟脚本覆盖四段：健康检查、流式问答、非流式问答、参数错误，输出可直接截图作为「后端接口测试结果」。
 
-**接入团队验收套件**（成员六 `tests/`，67 条）：
+后端当前共 **47 条 pytest**（其中 v2 路由/SSE 14 条）。团队验收套件（成员六 `tests/`）单独运行：
 
 ```powershell
 # 先启动后端（Mock 模式即可），再在套件仓库根目录：
@@ -197,7 +208,7 @@ $env:RAG_BASE_URL="http://127.0.0.1:8000"
 python -m unittest discover -s tests -t . -v
 ```
 
-> 说明：67 条里"问答质量/引用真实性/拒答"等用例依赖成员四检索与成员五 Agent，后端契约层通过后，这部分要等集成阶段才会全绿；契约层（事件/错误码/`/health`/流式）必须全绿。
+> 说明：团队套件里"问答质量/引用真实性/拒答"等用例依赖成员四检索与成员五 Agent；契约层（事件/错误码/`/health`/流式）必须全绿。后端 v2 自测已全绿，团队套件在假后端模式下为 92 条通过（1 条跳过）。
 
 ## 6. 目录结构
 
@@ -219,12 +230,15 @@ RAG_project/
     │   ├── llm.py            # 模型调用（真实 / Mock 分流）
     │   ├── mock_llm.py       # 同协议模拟流（示例引用）
     │   ├── agent_bridge.py   # 成员五 Agent 的挂载点（run_qa）
-    │   ├── main.py           # HTTP 层：路由 / SSE / 心跳 / 断连感知 / /health
-    │   ├── db.py             # 【v2】SQLite：六张表与读写
+    │   ├── main.py           # HTTP 层：路由 / SSE v2 / 心跳 / 断连感知 / /health
+    │   ├── db.py             # 【v2】SQLite：七张表、迁移、消息/任务仓储
+    │   ├── filetypes.py      # 【v2】MIME/magic 校验与文本提取
+    │   ├── ingest.py         # 【v2】可插拔入库适配（本地 chunk 兜底）
+    │   ├── jobs.py           # 【v2】单进程任务队列、重试、恢复、删除清理
     │   └── routers/          # 【v2】documents / jobs / sessions / preferences
     ├── docs/
     │   ├── handover.md       # 【对接开发文档】前端 / Function Calling / Agent 按此开工
-    │   └── api.md            # 接口字段字典（事件、引用、错误码、读流代码）
+    │   └── api.md            # v1.1 字段字典（事件、引用、错误码、读流代码）
     ├── scripts/smoke_test.sh # 冒烟脚本
     └── tests/                # pytest 用例
 ```
@@ -232,7 +246,8 @@ RAG_project/
 **给别人看哪一份？**
 
 - 前端、Agent 要开工 → 发 [`docs/handover.md`](docs/handover.md)（作业单：要做什么、必须遵守什么、什么时候联调）
-- 要查字段、事件、错误码细节 → 发 [`docs/api.md`](docs/api.md)（字段字典）
+- 要查 v1 字段、事件、错误码细节 → 发 [`docs/api.md`](docs/api.md)（字段字典）
+- 要对接 v2 平台接口/SSE → 发 [`../docs/接口规范-v2.md`](../docs/接口规范-v2.md)
 
 ## 7. 常见问题
 
@@ -258,12 +273,12 @@ RAG_project/
 多半是心跳注释帧没跳过：以 `:` 开头的行直接忽略（不是 `event:` 也不是 `data:`）。
 
 **Q8：引用卡片是空的**
-确认后端发了 `citation` 事件（参考 `docs/api.md` §2.2）；Mock 模式会发 2 条示例引用，真实模式要等 Agent/检索接入。
+确认后端发了 `citation` 事件（v2 契约见 `../docs/接口规范-v2.md`）；Mock 模式会发 2 条示例引用，真实模式要等 Agent/检索接入。v2 的 `citation` 保证在第一个 `token` 之前到达，`done` 仍是最后一帧。
 
 ## 8. 职责边界
 
-本模块**只负责** HTTP 层、SSE 传输（含心跳）、模型调用封装与异常处理。
+本模块负责 HTTP 层、SSE 传输（含心跳）、模型调用封装与异常处理，以及 v2 平台层（文档/任务/会话/偏好/SQLite）。`app/ingest.py` 的本地 chunk 只是成员四接入前的兜底，不是向量化实现。
 
-**不负责**：检索算法与文档切分（成员四）、Function Calling 的 Schema 定义与参数解析（成员三）、Agent 多轮编排与工具次数限制（成员五）、前端页面（成员一）。
+**不负责**：向量化/Chroma 与解析质量（成员四）、Function Calling/MCP/工单（成员三）、Agent 多轮编排与记忆压缩（成员五）、前端页面（成员一）。
 
 `app/llm.py` 只做 `tools` 参数的原样透传，不做任何工具语义处理；`app/agent_bridge.py` 的 `run_qa` 是成员五唯一的接入点。

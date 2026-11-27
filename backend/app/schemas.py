@@ -1,12 +1,12 @@
-"""契约层：全项目共用的数据模型（v1.1）。
+"""契约层：全项目共用的数据模型（v2.0）。
 
 - 对外：ChatRequest / ChatResponse / CitationRef
 - 对内：StreamChunk（模型层输出的增量）、QaEvent（编排层交给 HTTP 层的事件）
 
-v1.1 变更（对齐 docs/接口规范.md v1.0 + 吸收成员二的 3 项优点）：
-- Source → CitationRef：新增 ref_id / chunk_index / source_path / start_line，chunk_id 改为 str；
-- 请求体对齐 v1.0：新增 session_id / top_k；conversation_id 保留为弃用别名；
-- 事件名：meta/answer_chunk/sources → start/token/citation（HTTP 层编码，本文件只管数据）。
+v2.0 在 v1.1 基础上做“只增不改”的扩展：
+- ChatRequest 新增可选 user_id；session_id 为空时由后端创建游客会话；
+- CitationRef 新增 doc_id/end_line/page_no/locator，start_line 允许为空（PDF 用 page_no）；
+- QaEvent 新增 memory 事件，start 事件带 contract_version="2.0"。
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 #: 当前契约版本；/health、start 事件都要带上，便于联调时发现版本不一致
-CONTRACT_VERSION = "1.1"
+CONTRACT_VERSION = "2.0"
 
 
 class Message(BaseModel):
@@ -29,21 +29,26 @@ class Message(BaseModel):
 
 
 class CitationRef(BaseModel):
-    """一条引用来源（v1.1）。
+    """一条引用来源（v2.0）。
 
-    字段与 docs/接口规范.md §4.3 citation.refs[] 一一对应。
-    source_path + start_line 是「引用可追溯」能被自动验证的前提，不许省。
+    字段与 docs/接口规范-v2.md §4.3 citation.refs[] 一一对应。
+    source_path 保留；文本类文档给 start_line/end_line，PDF 给 page_no，
+    旧前端遇到 start_line=null 时应显示占位而不是崩溃。
     """
 
     model_config = ConfigDict(extra="ignore")
 
     ref_id: int = Field(..., ge=1, description="从 1 开始连续编号，与正文 [n] 对应")
     chunk_id: str = Field(..., min_length=1, description="必须与检索模块返回的 chunk_id 完全一致")
+    doc_id: str | None = Field(default=None, description="内部文档 ID；旧引用可为空")
     doc_name: str = Field(..., min_length=1)
     chunk_index: int = Field(..., ge=0)
     score: float = Field(..., ge=0.0, le=1.0)
     source_path: str = Field(..., min_length=1, description="仓库相对路径，正斜杠")
-    start_line: int = Field(..., ge=1, description="片段起始行号，1 起")
+    start_line: int | None = Field(default=None, ge=1, description="文本片段起始行；PDF 可为空")
+    end_line: int | None = Field(default=None, ge=1, description="文本片段结束行；可选")
+    page_no: int | None = Field(default=None, ge=1, description="PDF 页码；可选")
+    locator: dict[str, Any] | None = Field(default=None, description="line/page 定位对象；可选")
     text: str = ""
 
 
@@ -54,6 +59,7 @@ class ChatRequest(BaseModel):
 
     question: str = Field(..., min_length=1, max_length=2000)
     session_id: str | None = Field(default=None, max_length=64)
+    user_id: str | None = Field(default=None, max_length=64)
     top_k: int = Field(default=5, ge=1, le=20)
     history: list[Message] = Field(default_factory=list, max_length=100)
     stream: bool = True
@@ -81,6 +87,7 @@ class ChatResponse(BaseModel):
     refs: list[CitationRef] = Field(default_factory=list)
     message_id: str = ""
     session_id: str = ""
+    user_id: str = ""
 
 
 class StreamChunk(BaseModel):
@@ -104,8 +111,11 @@ class QaEvent(BaseModel):
 
     model_config = ConfigDict(extra="ignore")
 
-    kind: Literal["chunk", "citation", "tool_call", "tool_result", "error", "done"]
+    kind: Literal[
+        "chunk", "citation", "tool_call", "tool_result", "error", "done", "memory"
+    ]
     chunk: StreamChunk | None = None
     refs: list[CitationRef] = Field(default_factory=list)
-    #: tool_call / tool_result / error 的载荷，原样透传给前端
+    #: tool_call / tool_result / error / memory 的载荷，原样透传给前端
     tool: dict[str, Any] | None = None
+    memory: dict[str, Any] | None = None

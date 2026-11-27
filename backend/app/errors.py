@@ -1,13 +1,11 @@
-"""错误码与统一异常处理（v1.1）。
+"""错误码与统一异常处理（v2.0）。
 
 约定（接口规范 §6）：
 - 写出第一帧之前发现的错误 → HTTP 4xx/5xx + 统一 JSON 错误体 ``{"error": {"code","message"}}``；
 - 已经开始流式输出后的错误 → 只能下发 ``event: error``（payload 带 fatal），因为 HTTP 状态码改不了了。
 
-v1.1 变更：
-- 参数错误 422 → 400，并按契约细分 EMPTY_QUESTION / QUESTION_TOO_LONG / INVALID_PARAMS；
-- error payload 增加 fatal 字段；
-- 错误码表吸收成员二的 LLM_AUTH_ERROR / LLM_RATE_LIMIT。
+v2.0 在 v1.1 基础上补充文档、任务、会话错误码；这些码只用于 HTTP 层，
+不进入 ``FATAL_CODES``，避免被 SSE 误判为致命错误。
 """
 
 from __future__ import annotations
@@ -24,6 +22,17 @@ class ErrorCode(str, Enum):
     EMPTY_QUESTION = "EMPTY_QUESTION"
     QUESTION_TOO_LONG = "QUESTION_TOO_LONG"
     INVALID_PARAMS = "INVALID_PARAMS"
+
+    # ---- 平台 API：HTTP 4xx/5xx + JSON body（v2.0）----
+    DOC_NOT_FOUND = "DOC_NOT_FOUND"
+    DOC_NOT_READY = "DOC_NOT_READY"
+    JOB_NOT_FOUND = "JOB_NOT_FOUND"
+    SESSION_NOT_FOUND = "SESSION_NOT_FOUND"
+    FILE_TOO_LARGE = "FILE_TOO_LARGE"
+    UNSUPPORTED_FILE_TYPE = "UNSUPPORTED_FILE_TYPE"
+    MIME_MISMATCH = "MIME_MISMATCH"
+    INGEST_UNAVAILABLE = "INGEST_UNAVAILABLE"
+    CONTENT_UNAVAILABLE = "CONTENT_UNAVAILABLE"
 
     # ---- 开流后：SSE error 事件 ----
     LLM_AUTH_ERROR = "LLM_AUTH_ERROR"
@@ -105,6 +114,15 @@ def to_http_status(code: ErrorCode) -> int:
         ErrorCode.EMPTY_QUESTION: 400,
         ErrorCode.QUESTION_TOO_LONG: 400,
         ErrorCode.INVALID_PARAMS: 400,
+        ErrorCode.DOC_NOT_FOUND: 404,
+        ErrorCode.DOC_NOT_READY: 409,
+        ErrorCode.JOB_NOT_FOUND: 404,
+        ErrorCode.SESSION_NOT_FOUND: 404,
+        ErrorCode.FILE_TOO_LARGE: 413,
+        ErrorCode.UNSUPPORTED_FILE_TYPE: 415,
+        ErrorCode.MIME_MISMATCH: 415,
+        ErrorCode.INGEST_UNAVAILABLE: 503,
+        ErrorCode.CONTENT_UNAVAILABLE: 409,
         ErrorCode.LLM_AUTH_ERROR: 502,
         ErrorCode.LLM_RATE_LIMIT: 429,
         ErrorCode.LLM_TIMEOUT: 504,

@@ -14,15 +14,16 @@ def _collect_stream(client, payload: dict) -> list[tuple[str, object]]:
 
 
 def test_stream_event_order(client):
-    """start 必须第一、done 必须最后、citation 在 done 之前、token 至少 1 个。"""
+    """start 必须第一、done 必须最后、citation 在第一个 token 之前、token 至少 1 个。"""
     frames = _collect_stream(client, {"question": "员工年假有多少天？", "stream": True})
     events = [event for event, _ in frames]
 
     assert events[0] == "start"
     assert "token" in events
     assert events[-1] == "done"
-    assert events[-2] == "citation"
     assert events.count("done") == 1
+    if "citation" in events:
+        assert events.index("citation") < events.index("token")
 
 
 def test_start_payload(client):
@@ -33,7 +34,8 @@ def test_start_payload(client):
     start = frames[0][1]
     assert start["session_id"] == "s-20261028-001"
     assert start["message_id"].startswith("m-")
-    assert start["contract_version"] == "1.1"
+    assert start["contract_version"] == "2.0"
+    assert start["user_id"] == "demo-user"
 
 
 def test_conversation_id_alias_still_works(client):
