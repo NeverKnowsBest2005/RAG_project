@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import sys
 import threading
 from collections.abc import AsyncIterator, Iterator, Sequence
@@ -190,10 +191,21 @@ def _agent_llm() -> Any:
 
 
 def _tool_backend() -> str:
-    import os
-
     value = (os.getenv("TOOL_BACKEND") or "local").strip().lower()
     return value if value in {"local", "mcp"} else "local"
+
+
+def npc_enabled() -> bool:
+    return os.getenv("NPC_ENABLED", "true").lower() not in {"0", "false", "no", "off"}
+
+
+def validate_npc_id(npc_id: str | None) -> None:
+    """在开流前检查 NPC 是否存在，未知 NPC 由接口返回 400。"""
+    if not npc_id or not npc_enabled():
+        return
+    from npc.service import NpcService
+
+    NpcService.from_env().require(npc_id)
 
 
 async def run_qa_v2(
@@ -202,18 +214,42 @@ async def run_qa_v2(
     top_k: int = 5,
     *,
     tool_backend: str | None = None,
+    npc_id: str | None = None,
+    skill_auto: bool = True,
 ) -> AsyncIterator[QaEvent]:
     """一次 v2 问答：Agent 负责记忆上下文、工具和引用，bridge 只做事件翻译。"""
     orchestrator = _orchestrator_v2()
     backend = tool_backend or _tool_backend()
+    ordinary_enabled = npc_enabled()
+    # 契约 §7.5：只有调用方显式传入 npc_id 才走 NPC 人设与回写；
+    # 不传时行为必须与第二阶段完全一致，不能默认落到 general。
+    effective_npc_id = (
+        (str(npc_id).strip() or None)
+        if ordinary_enabled and npc_id is not None
+        else None
+    )
     try:
-        events = orchestrator.run_qa_v2(
-            question,
-            memory_context=memory_context,
-            top_k=top_k,
-            tool_backend=backend,
-            llm=_agent_llm(),
-        )
+        if effective_npc_id:
+            from npc.agent import run_npc_qa
+
+            events = run_npc_qa(
+                question,
+                memory_context=memory_context,
+                npc_id=effective_npc_id,
+                top_k=top_k,
+                tool_backend=backend,
+                llm=_agent_llm(),
+                skill_auto=skill_auto,
+            )
+        else:
+            events = orchestrator.run_qa_v2(
+                question,
+                memory_context=memory_context,
+                top_k=top_k,
+                tool_backend=backend,
+                llm=_agent_llm(),
+                skill_auto=skill_auto,
+            )
     except Exception as exc:  # noqa: BLE001 - 参数/装配错误在开流前抛出
         raise _to_llm_error(exc) from exc
 
@@ -234,6 +270,12 @@ async def run_qa_v2(
                     )
             elif kind == "memory":
                 yield QaEvent(kind="memory", memory=dict(data))
+            elif kind == "skill":
+                skill_data = dict(data)
+                _record_skill_load(memory_context, skill_data)
+                yield QaEvent(kind="skill", skill=skill_data)
+            elif kind == "npc":
+                yield QaEvent(kind="npc", npc=dict(data))
             elif kind == "citation":
                 refs = _build_refs(data.get("refs"))
                 if refs:
@@ -250,6 +292,7 @@ async def run_qa_v2(
                         kind="finish",
                         finish_reason=str(data.get("finish_reason") or "stop"),
                     ),
+                    done=dict(data),
                 )
     except LLMError:
         raise
@@ -325,6 +368,30 @@ def _to_llm_error(exc: BaseException) -> LLMError:
     code = _CODE_ALIASES.get(code_name, ErrorCode.LLM_UPSTREAM_ERROR)
     message = str(getattr(exc, "message", "") or "") or str(exc) or "模型调用失败"
     return LLMError(code, message)
+
+
+def _record_skill_load(memory_context: Any, data: dict[str, Any]) -> None:
+    """把 skill 事件落库；数据库失败不能影响回答。"""
+    try:
+        from . import db_factory as db
+
+        if isinstance(memory_context, dict):
+            session_id = str(memory_context.get("session_id") or "")
+            user_id = str(memory_context.get("user_id") or "")
+        else:
+            session_id = str(getattr(memory_context, "session_id", "") or "")
+            user_id = str(getattr(memory_context, "user_id", "") or "")
+        db.record_skill_load(
+            session_id=session_id,
+            user_id=user_id,
+            skill_name=str(data.get("name") or ""),
+            score=float(data.get("score") or 0.0),
+            tokens=int(data.get("tokens") or 0),
+            truncated=bool(data.get("truncated")),
+            source=str(data.get("source") or ""),
+        )
+    except Exception:  # noqa: BLE001
+        logger.exception("skill_loads 写入失败，不影响本轮回答")
 
 
 def _build_refs(raw: Any) -> list[CitationRef]:

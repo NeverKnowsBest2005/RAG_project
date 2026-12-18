@@ -8,6 +8,8 @@ import uuid
 from dataclasses import dataclass
 from typing import Any, Protocol
 
+from agent.skills import SkillToolProvider
+
 
 TICKET_QUERY_MARKERS = (
     "查询工单",
@@ -73,6 +75,21 @@ class Intent:
 
 def classify_intent(question: str) -> Intent:
     q = str(question or "")
+
+    skill_markers = ("使用技能", "按技能", "SKILL", "年假计算", "报销预审", "转人工")
+    if any(marker in q for marker in skill_markers):
+        return Intent(
+            kind="skill",
+            allowed_tools=(
+                "skill_list",
+                "skill_load",
+                "kb_search",
+                "kb_get_document",
+                "ticket_create",
+                "ticket_query",
+            ),
+            reason="识别到技能或转人工意图",
+        )
 
     has_ticket = "工单" in q or any(marker in q for marker in TICKET_CREATE_MARKERS)
     wants_query = any(marker in q for marker in TICKET_QUERY_MARKERS)
@@ -168,11 +185,23 @@ class ToolRouter:
         provider: ToolProvider | None = None,
         *,
         backend: str = "local",
+        skill_provider: SkillToolProvider | None = None,
     ) -> None:
         self.provider = provider or DefaultToolProvider(backend)
+        self.skill_provider = skill_provider
 
     def schemas_for(self, intent: Intent) -> list[dict]:
         schemas = self.provider.schemas()
+        if intent.kind == "skill" and self.skill_provider is not None:
+            existing = {
+                item.get("function", {}).get("name")
+                for item in schemas
+                if isinstance(item, dict)
+            }
+            for item in self.skill_provider.schemas():
+                name = item.get("function", {}).get("name")
+                if name not in existing:
+                    schemas.append(item)
         if not intent.allowed_tools:
             return schemas
 
@@ -225,9 +254,12 @@ class ToolRouter:
         started = time.perf_counter()
 
         try:
-            result = self.provider.execute(name, args, context)
+            if name in SkillToolProvider.names and self.skill_provider is not None:
+                result = self.skill_provider.execute(name, args, context)
+            else:
+                result = self.provider.execute(name, args, context)
         except Exception as exc:
-            return {
+            result = {
                 "ok": False,
                 "tool": name,
                 "error": {
@@ -239,7 +271,7 @@ class ToolRouter:
             }
 
         if not isinstance(result, dict):
-            return {
+            result = {
                 "ok": False,
                 "tool": name,
                 "error": {

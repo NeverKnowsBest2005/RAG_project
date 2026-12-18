@@ -1,11 +1,21 @@
 <script setup>
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 // 接收母组件传递的文档列表
 const props = defineProps({
   docs: {
     type: Array,
     default: () => []
+  },
+
+  canDelete: {
+    type: Boolean,
+    default: false
+  },
+
+  canReindex: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -61,6 +71,8 @@ const confirmVisible = ref(false)
 const pendingId = ref(null)
 
 function askDelete(id) {
+  if (!props.canDelete) return
+
   pendingId.value = id
   confirmVisible.value = true
 }
@@ -70,21 +82,34 @@ function cancelDelete() {
   pendingId.value = null
 }
 
-function confirmDelete() {
-  if (pendingId.value === null) return
+watch(
+  () => props.canDelete,
+  allowed => {
+    if (!allowed) {
+      cancelDelete()
+    }
+  }
+)
 
-  // 由母组件负责真正修改数据
+function confirmDelete() {
+  if (!props.canDelete) {
+    cancelDelete()
+    return
+  }
+  if (pendingId.value === null) return
   emit('delete-doc', pendingId.value)
   cancelDelete()
 }
 
 // 重建索引
 function reindex(id) {
+  if (!props.canReindex) return
   emit('reindex-doc', id)
 }
 
 // 重新上传（针对上传失败的文件）
 function retryDoc(id) {
+  if (!props.canReindex) return
   emit('retry-doc', id)
 }
 
@@ -137,31 +162,42 @@ function pendingName() {
               <span v-if="doc.error" :title="doc.error">{{ doc.error }}</span>
               <span v-else class="muted">—</span>
             </td>
-            <td class="col-actions">
-              <button
-                 v-if="doc.status === 'failed'"
-                type="button"
-                class="row-btn"
-                @click="retryDoc(doc.id)"
-              >
-                重试
-              </button>
-              <button
-                v-if="doc.status === 'ready'"
-                type="button"
-                class="row-btn"
-                 @click="reindex(doc.id)"
-              >
-                重建索引
-              </button>
-              <button
-                type="button"
-                class="row-btn danger"
-                @click="askDelete(doc.id)"
-              >
-                删除
-              </button>
-            </td>
+
+<td class="col-actions">
+  <button
+    v-if="canReindex && doc.status === 'failed'"
+    type="button"
+    class="row-btn"
+    @click="retryDoc(doc.id)"
+  >
+    重试
+  </button>
+
+  <button
+    v-if="canReindex && doc.status === 'ready'"
+    type="button"
+    class="row-btn"
+    @click="reindex(doc.id)"
+  >
+    重建索引
+  </button>
+
+  <button
+    v-if="canDelete"
+    type="button"
+    class="row-btn danger"
+    @click="askDelete(doc.id)"
+  >
+    删除
+  </button>
+
+  <span
+    v-if="!canDelete && !canReindex"
+    class="muted"
+  >
+    只读
+  </span>
+</td>
           </tr>
           <tr v-if="docs.length === 0">
             <td colspan="6" class="empty">暂无匹配文档</td>
@@ -170,7 +206,11 @@ function pendingName() {
       </table>
     </div>
 
-    <div v-if="confirmVisible" class="modal-mask" @click.self="cancelDelete">
+    <div
+      v-if="confirmVisible && canDelete"
+      class="modal-mask"
+      @click.self="cancelDelete"
+    >
       <div class="modal">
         <p class="modal-title">确认删除</p>
         <p class="modal-text">

@@ -1,4 +1,4 @@
-# RAG 问答后端服务（成员二：后端 API 与 LLM 接入）· v2.0
+# RAG 问答后端服务（成员二：后端 API 与 LLM 接入）· v3.0
 
 FastAPI 服务，对外提供：
 
@@ -10,7 +10,24 @@ FastAPI 服务，对外提供：
 
 **核心特性**：没有配置大模型密钥也能直接启动，接口协议与真实模式完全一致（自动走 Mock），因此前端可以立刻联调，不必等密钥到位。
 
-> 问答契约版本：**v2.0**（旧 v1.1 字段保留兼容）。全组契约以 [`../docs/接口规范-v2.md`](../docs/接口规范-v2.md) 为准，本仓库字段字典与联调说明见 [`docs/api.md`](docs/api.md) / [`docs/handover.md`](docs/handover.md)。
+> 问答契约版本：**v3.0**（最低客户端 2.1；v2.0 字段只增不改）。全组契约以 [`../RAG项目第三阶段（实验四）五人分工与实施计划(2).md`](../RAG项目第三阶段（实验四）五人分工与实施计划(2).md) §7 为准，v2 字段字典见 [`../docs/接口规范-v2.md`](../docs/接口规范-v2.md)，本仓库联调说明见 [`docs/api.md`](docs/api.md) / [`docs/handover.md`](docs/handover.md)。
+
+---
+
+## v3.0 增量（第三阶段，成员二）
+
+- **认证**：`POST /api/auth/login` → `POST /api/auth/login/totp` 两步登录（LDAP + TOTP），JWT Bearer；`/api/auth/me`、`/logout`、密码修改、TOTP 绑定/激活。
+- **数据层**：`DB_BACKEND=sqlite|mysql` 可切换；文档带 `department`，按角色/部门可见性过滤（跨部门读写按 404 处理）。
+- **对象存储**：`STORAGE_BACKEND=local|s3`，上传/读取/删除经存储抽象层；存量 `data/uploads` 可用 `scripts/migrate_uploads_to_s3.py` 迁入 MinIO。
+- **健康检查**：`/health.contract_version="3.0"`、`min_client_version="2.1"`，追加 `auth`（`mode/ldap/locked_users`）与字符串 `retrieval`；依赖故障只降级 `status`，HTTP 仍 200。
+- **容器与部署**：`deploy/backend.Dockerfile`（多阶段、uid 10001、HEALTHCHECK）、`deploy/env/backend.env.example`、`deploy/run-backend.ps1`（从环境文件读取配置）、MySQL/LDAP 初始化脚本、`scripts/verify_member2.py`。
+- **数据初始化**：`deploy/mysql/init/01_schema.sql` 由 `app/db_mysql.py` 的 `_SCHEMA_STATEMENTS` 生成，`02_seed.sql` 为 LDAP 用户缓存行，`deploy/ldap/seed.ldif` 为目录种子。
+
+**过渡期策略（计划 §7.1）**：
+
+- 默认 `AUTH_MODE=off`：保持 v2.0 行为，不校验 Bearer，`X-User-Id` 可用（缺省 `demo-user`）；`/api/auth/login` 走虚拟管理员模拟登录，TOTP 绑定接口返回 400。
+- `AUTH_MODE=ldap`：除 `/health`、`/api/auth/login`、`/api/auth/login/totp` 外全部接口必须 Bearer；启动时强制校验 `JWT_SECRET`（缺失或不足 32 字节拒绝启动）及 `LDAP_URL/LDAP_BASE_DN`。
+- 启动日志会打印生效的数据/存储/认证模式（不含密钥明文），并在 `off` 模式给出明确提示。
 
 ---
 

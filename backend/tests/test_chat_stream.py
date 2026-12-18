@@ -34,7 +34,7 @@ def test_start_payload(client):
     start = frames[0][1]
     assert start["session_id"] == "s-20261028-001"
     assert start["message_id"].startswith("m-")
-    assert start["contract_version"] == "2.0"
+    assert start["contract_version"] == "3.0"
     assert start["user_id"] == "demo-user"
 
 

@@ -205,13 +205,46 @@
 
 
 <script setup lang="ts">
-import { ref, computed, nextTick, onMounted } from 'vue'
+import {
+  ref,
+  computed,
+  nextTick,
+  onMounted,
+  onBeforeUnmount
+} from 'vue'
+import { authSessionStore } from '../auth/session'
 import {
   Sparkles, Wand2, Plus, X, Tag,
   BookOpen, Pencil
 } from 'lucide-vue-next'
 import { preferenceApi } from '../api/services'
-import { DEMO_USER_ID } from '../api/client'
+import { getCurrentUserId } from '../auth/requestAuth'
+
+const ownerUserId = getCurrentUserId()
+
+const ownerSession = authSessionStore.session.value
+
+let componentAlive = true
+
+function isComponentCurrent(): boolean {
+  if (!componentAlive) return false
+
+  if (
+    authSessionStore.session.value !== ownerSession
+  ) {
+    return false
+  }
+
+  try {
+    return getCurrentUserId() === ownerUserId
+  } catch {
+    return false
+  }
+}
+
+onBeforeUnmount(() => {
+  componentAlive = false
+})
 
 type PreferenceSource = 'user' | 'inferred'
 
@@ -255,10 +288,12 @@ async function toggleInfer() {
   saving.value = true
   errorMsg.value = ''
   try {
+    if (!isComponentCurrent()) return
     const result = await preferenceApi.updateMemorySettings(
-      DEMO_USER_ID,
+      ownerUserId,
       next
     )
+    if (!isComponentCurrent()) return
     autoInfer.value = Boolean(result.inference_enabled)
     emit('toggle-infer', autoInfer.value)
   } catch (error) {
@@ -276,9 +311,11 @@ async function loadPreferences() {
   errorMsg.value = ''
 
   try {
+    if (!isComponentCurrent()) return
     const result = await preferenceApi.list(
-      DEMO_USER_ID
+      ownerUserId
     ) as PreferenceListResponse
+    if (!isComponentCurrent()) return
 
     preferences.value = (result.items || []).map(p => ({
       key: p.key,
@@ -329,8 +366,11 @@ async function addPreference() {
   errorMsg.value = ''
 
   try {
-    await preferenceApi.put(DEMO_USER_ID, key, val)
+    if (!isComponentCurrent()) return
+    await preferenceApi.put(ownerUserId, key, val)
+    if (!isComponentCurrent()) return
     await loadPreferences()
+    if (!isComponentCurrent()) return
 
     emit('add-preference', key, val)
 
@@ -338,6 +378,7 @@ async function addPreference() {
     newValue.value = ''
 
     await nextTick()
+    if (!isComponentCurrent()) return
     valueInputRef.value?.focus()
   } catch (error) {
     errorMsg.value = error instanceof Error
@@ -356,8 +397,11 @@ async function removePreference(key: string) {
   errorMsg.value = ''
 
   try {
-    await preferenceApi.remove(DEMO_USER_ID, key)
+    if (!isComponentCurrent()) return
+    await preferenceApi.remove(ownerUserId, key)
+    if (!isComponentCurrent()) return
     await loadPreferences()
+    if (!isComponentCurrent()) return
     emit('remove-preference', key)
   } catch (error) {
     errorMsg.value = error instanceof Error
@@ -390,8 +434,11 @@ async function saveEdit(key: string) {
   saving.value = true
   errorMsg.value = ''
   try {
-    await preferenceApi.put(DEMO_USER_ID, key, val)
+    if (!isComponentCurrent()) return
+    await preferenceApi.put(ownerUserId, key, val)
+    if (!isComponentCurrent()) return
     await loadPreferences()
+    if (!isComponentCurrent()) return
     cancelEdit()
     emit('add-preference', key, val)
   } catch (error) {
@@ -404,7 +451,11 @@ async function saveEdit(key: string) {
 }
 async function loadMemorySettings() {
   try {
-    const result = await preferenceApi.memorySettings(DEMO_USER_ID)
+    if (!isComponentCurrent()) return
+    const result = await preferenceApi.memorySettings(
+      ownerUserId
+    )
+    if (!isComponentCurrent()) return
     autoInfer.value = Boolean(result.inference_enabled)
   } catch (error) {
     // 旧后端可能没有这个接口；不阻断偏好列表。

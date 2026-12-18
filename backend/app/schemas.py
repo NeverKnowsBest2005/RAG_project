@@ -16,7 +16,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 #: 当前契约版本；/health、start 事件都要带上，便于联调时发现版本不一致
-CONTRACT_VERSION = "2.0"
+CONTRACT_VERSION = "3.0"
 
 
 class Message(BaseModel):
@@ -63,6 +63,8 @@ class ChatRequest(BaseModel):
     top_k: int = Field(default=5, ge=1, le=20)
     history: list[Message] = Field(default_factory=list, max_length=100)
     stream: bool = True
+    npc_id: str | None = Field(default=None, max_length=64)
+    skill_auto: bool = True
     #: 弃用：v1.0 之前的会话字段名，保留只为不打断已经按旧文档开工的前端
     conversation_id: str | None = Field(default=None, max_length=64, deprecated=True)
 
@@ -112,10 +114,14 @@ class QaEvent(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     kind: Literal[
-        "chunk", "citation", "tool_call", "tool_result", "error", "done", "memory"
+        "chunk", "citation", "tool_call", "tool_result", "error", "done", "memory",
+        "skill", "npc",
     ]
     chunk: StreamChunk | None = None
     refs: list[CitationRef] = Field(default_factory=list)
     #: tool_call / tool_result / error / memory 的载荷，原样透传给前端
     tool: dict[str, Any] | None = None
     memory: dict[str, Any] | None = None
+    skill: dict[str, Any] | None = None
+    npc: dict[str, Any] | None = None
+    done: dict[str, Any] | None = None

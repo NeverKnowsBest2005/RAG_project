@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import sqlite3
 import sys
 import uuid
 from collections.abc import AsyncIterator
@@ -29,31 +28,27 @@ for _stream in (sys.stdout, sys.stderr):
         except (ValueError, OSError):  # pragma: no cover - 极端环境
             pass
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from . import __version__
-from .agent_bridge import run_qa_v2
+from .agent_bridge import npc_enabled, run_qa_v2, validate_npc_id
 from .config import (
     check_dependency_versions,
     check_python_version,
     describe_effective_config,
+    describe_platform_config,
+    get_platform_settings,
     get_settings,
     get_upload_settings,
+    validate_startup,
 )
-from .db import (
-    create_message,
-    create_session,
-    document_counts,
-    get_memory_settings,
-    get_session,
-    get_session_memory,
-    init_db,
-    list_messages,
-    list_preferences,
-    upsert_session_memory,
-)
+from . import db_factory as db
+from .auth import register_auth_handlers
+from .auth.deps import AuthUser, current_user
+from .auth.router import router as auth_router
+from .object_store import storage_health
 from .errors import ErrorCode, LLMError, error_body, register_exception_handlers
 from .jobs import start_worker, stop_worker
 from .routers.documents import router as documents_router
@@ -65,6 +60,7 @@ from .memory_store import build_preference_service
 from .schemas import CONTRACT_VERSION, ChatRequest, ChatResponse, CitationRef
 from .sse import HEARTBEAT_INTERVAL_SEC, sse_event, with_heartbeat
 from memory.service import MemoryService
+from npc.service import NpcError
 
 logger = logging.getLogger(__name__)
 
@@ -116,7 +112,22 @@ async def lifespan(app: FastAPI):
     )
     _print_banner(settings)
 
-    init_db()
+    # 启动自检：配置非法直接拒绝启动（契约 §7.2）。
+    validate_startup()
+    platform = get_platform_settings()
+    print("=" * 56)
+    print(" 平台层配置（v3.0）")
+    for key, value in describe_platform_config(platform).items():
+        print(f"  {key:<10}{value}")
+    print("=" * 56)
+    if not platform.auth_enabled:
+        print("  注意          AUTH_MODE=off：不校验 Bearer，X-User-Id 视为 demo-user")
+
+    # 容器里的数据卷可能是空的，先确保目录存在：
+    # 检索/缓存模块假设 APP_DATA_DIR 已就绪，缺目录时会静默降级成“无引用”。
+    get_upload_settings().data_dir.mkdir(parents=True, exist_ok=True)
+
+    db.init_db()
     start_worker()
     await init_client()
     try:
@@ -146,6 +157,8 @@ app.add_middleware(
     allow_headers=["*"],
 )
 register_exception_handlers(app)
+register_auth_handlers(app)
+app.include_router(auth_router)
 app.include_router(documents_router)
 app.include_router(jobs_router)
 app.include_router(sessions_router)
@@ -191,30 +204,101 @@ def _vector_store_status() -> str:
         return "unavailable"
 
 
-@app.get("/health", summary="健康检查（契约 v2.0 §6）")
+def _retrieval_status() -> str:
+    """v3 health 的 retrieval 分段：远端启用时做一次短探针，失败即 degraded。"""
+    settings = get_settings()
+    from .retrieval_client import RetrievalClient, remote_enabled
+
+    if not remote_enabled(settings):
+        return "ok" if _vector_store_status() != "unavailable" else "degraded"
+    try:
+        probe = RetrievalClient(
+            settings.retrieval_service_url,
+            settings.retrieval_service_token,
+            timeout=min(2.0, max(0.2, settings.retrieval_timeout_seconds)),
+            retries=0,
+        )
+        body = probe.health()
+        return "ok" if body.get("status") == "ok" else "degraded"
+    except Exception:  # noqa: BLE001 - 健康检查本身不能抛错
+        return "degraded"
+
+
+@app.get("/health", summary="健康检查（契约 v3.0 §7.11）")
 async def health() -> dict:
     settings = get_settings()
+    platform = get_platform_settings()
 
     database = "ok"
     documents = {"total": 0, "ready": 0, "processing": 0, "failed": 0}
     try:
-        init_db()
-        documents = document_counts()
+        db.init_db()
+        documents = db.document_counts()
     except Exception:  # noqa: BLE001
         logger.exception("健康检查读取数据库失败")
         database = "error"
 
+    storage = storage_health()
+    vector = _vector_store_status() if database == "ok" else "unknown"
+    ldap_status = "disabled"
+    if platform.auth_enabled:
+        try:
+            from .auth.ldap_client import LdapAuthenticator
+
+            ldap_status = (
+                "ok" if LdapAuthenticator(platform).health() == "ok" else "down"
+            )
+        except Exception:  # noqa: BLE001
+            ldap_status = "down"
+
+    locked_users = 0
+    if database == "ok":
+        try:
+            locked_users = db.count_locked_users()
+        except Exception:  # noqa: BLE001
+            logger.exception("健康检查统计锁定用户失败")
+
+    retrieval_status = await asyncio.to_thread(_retrieval_status)
+    if database != "ok":
+        overall = "down"
+    elif (platform.auth_enabled and ldap_status == "down") or retrieval_status == "degraded":
+        overall = "degraded"
+    else:
+        overall = "ok"
+
     return {
-        "status": "ok" if database == "ok" else "degraded",
+        # ---- v2.0 兼容字段：一个都不删，旧前端与旧测试继续用 ----
+        "status": overall,
         "contract_version": CONTRACT_VERSION,
-        "min_client_version": "1.1",
+        "min_client_version": "2.1",
         "kb_loaded": _kb_loaded(),
         "llm_reachable": _llm_reachable(),
         "mode": settings.mode,
         "database": database,
-        "vector_store": _vector_store_status() if database == "ok" else "unknown",
+        "vector_store": vector,
         "mcp": "disabled",
         "documents": documents,
+        # ---- v3.0 分段状态（契约 §7.11）----
+        "version": __version__,
+        "contract": {"version": "3.0", "min_client_version": "2.1"},
+        "db": {"backend": db.backend_name(), "status": database},
+        "storage": {"backend": platform.storage_backend, "status": storage},
+        "cache": {
+            "backend": "in-process",
+            "status": "degraded",
+            "detail": "阶段四接 Redis；当前 password_token 与 jti 黑名单在进程内",
+        },
+        "retrieval": retrieval_status,
+        "retrieval_backend": settings.retrieval_backend,
+        "llm": {
+            "mode": settings.mode,
+            "status": "ok" if _llm_reachable() else "unavailable",
+        },
+        "auth": {
+            "mode": platform.auth_mode,
+            "ldap": ldap_status,
+            "locked_users": locked_users,
+        },
     }
 
 
@@ -225,28 +309,31 @@ def _session_error() -> JSONResponse:
     )
 
 
-def _resolve_session(req: ChatRequest) -> tuple[str, str] | JSONResponse:
+def _resolve_session(
+    req: ChatRequest, *, auth_user_id: str | None = None
+) -> tuple[str, str] | JSONResponse:
     """返回 (session_id, user_id)；无效/越权会话返回 404 JSON。"""
-    init_db()
-    user_id = (req.user_id or "demo-user").strip() or "demo-user"
+    db.init_db()
+    # AUTH_MODE=ldap 时身份只认 JWT；off 模式沿用 X-User-Id（契约 §7.1）。
+    user_id = (auth_user_id or req.user_id or "demo-user").strip() or "demo-user"
     requested = req.effective_session_id
 
     if requested:
-        session = get_session(requested)
+        session = db.get_session(requested)
         if session is not None:
             if session["deleted_at"] or session["user_id"] != user_id:
                 return _session_error()
             return requested, user_id
         try:
-            create_session(user_id, "游客会话", session_id=requested)
-        except sqlite3.IntegrityError:
+            db.create_session(user_id, "游客会话", session_id=requested)
+        except db.integrity_errors():
             # 并发创建同一 session_id：重新读一次，成功则复用。
-            session = get_session(requested)
+            session = db.get_session(requested)
             if session is None or session["deleted_at"] or session["user_id"] != user_id:
                 return _session_error()
         return requested, user_id
 
-    session = create_session(user_id, "游客会话")
+    session = db.create_session(user_id, "游客会话")
     return session["session_id"], user_id
 
 
@@ -255,11 +342,11 @@ def _memory_payload(session_id: str, user_id: str) -> dict[str, object]:
 
     只取最近 200 条，避免长会话把请求体撑大；摘要覆盖点之后的消息优先。
     """
-    items, total = list_messages(session_id, limit=200, offset=0)
+    items, total = db.list_messages(session_id, limit=200, offset=0)
     if total > 200:
-        items, _ = list_messages(session_id, limit=200, offset=total - 200)
+        items, _ = db.list_messages(session_id, limit=200, offset=total - 200)
 
-    stored = get_session_memory(session_id) or {}
+    stored = db.get_session_memory(session_id) or {}
     covered = str(stored.get("summary_covered_message_id") or "")
     if covered:
         index = next(
@@ -285,8 +372,8 @@ def _memory_payload(session_id: str, user_id: str) -> dict[str, object]:
     # 80 条约 40 轮，足够触发预算压缩，同时控制单次 prompt 成本。
     history = history[-80:]
 
-    preferences = list_preferences(user_id)
-    memory_settings = get_memory_settings(user_id)
+    preferences = db.list_preferences(user_id)
+    memory_settings = db.get_memory_settings(user_id)
     return {
         "user_id": user_id,
         "session_id": session_id,
@@ -342,7 +429,7 @@ async def _finish_turn(
             answer=answer,
             assistant_message_id=assistant_message_id,
         )
-        upsert_session_memory(
+        db.upsert_session_memory(
             session_id,
             summary=str(updates.get("summary") or "") or None,
             summary_tokens=int(updates.get("summary_tokens") or 0),
@@ -371,7 +458,7 @@ def _save_message(
     refs: list[CitationRef] | None = None,
 ) -> None:
     try:
-        create_message(
+        db.create_message(
             message_id,
             session_id,
             role,
@@ -395,7 +482,13 @@ async def _collect_response(
     parts: list[str] = []
     refs: list[CitationRef] = []
 
-    async for event in run_qa_v2(req.question, memory or {}, req.top_k):
+    async for event in run_qa_v2(
+        req.question,
+        memory or {},
+        req.top_k,
+        npc_id=req.npc_id,
+        skill_auto=req.skill_auto,
+    ):
         if (
             event.kind == "chunk"
             and event.chunk is not None
@@ -449,7 +542,13 @@ async def _stream_events(
     done_sent = False
 
     try:
-        async for event in run_qa_v2(req.question, memory or {}, req.top_k):
+        async for event in run_qa_v2(
+            req.question,
+            memory or {},
+            req.top_k,
+            npc_id=req.npc_id,
+            skill_auto=req.skill_auto,
+        ):
             if await request.is_disconnected():
                 logger.info("客户端已断开，提前终止生成 session_id=%s", session_id)
                 return
@@ -463,6 +562,12 @@ async def _stream_events(
 
             elif event.kind == "memory":
                 yield sse_event("memory", event.memory or {})
+
+            elif event.kind == "skill":
+                yield sse_event("skill", event.skill or {})
+
+            elif event.kind == "npc":
+                yield sse_event("npc", event.npc or {})
 
             elif event.kind == "tool_call":
                 yield sse_event("tool_call", event.tool or {})
@@ -489,14 +594,16 @@ async def _stream_events(
                 )
                 _save_message(message_id, session_id, "assistant", "".join(parts), refs)
                 done_sent = True
-                yield sse_event(
-                    "done",
-                    {
-                        "finish_reason": finish_reason or "stop",
-                        "session_id": session_id,
-                        "message_id": message_id,
-                    },
-                )
+                done_payload = {
+                    "finish_reason": finish_reason or "stop",
+                    "session_id": session_id,
+                    "message_id": message_id,
+                }
+                if event.done:
+                    for key in ("skill_used", "tokens_saved", "npc_id", "usage"):
+                        if key in event.done:
+                            done_payload[key] = event.done[key]
+                yield sse_event("done", done_payload)
 
     except LLMError as exc:
         logger.warning("模型调用失败 code=%s message=%s", exc.code.value, exc.message)
@@ -529,12 +636,49 @@ async def _stream_events(
             )
 
 
+@app.get("/api/npc/personas", summary="列出可用 NPC 人设")
+async def npc_personas(_: AuthUser = Depends(current_user)):
+    if not npc_enabled():
+        return {"items": []}
+    from npc.service import NpcService
+
+    service = NpcService.from_env()
+    return {
+        "items": [
+            {
+                "id": persona.id,
+                "name": persona.name,
+                "role": persona.role,
+                "department": persona.department,
+                "dept_scope": persona.dept_scope,
+                "greeting": persona.greeting,
+                "tone": persona.tone,
+                "allowed_tools": persona.allowed_tools,
+                "skill_tags": persona.skill_tags,
+                "escalation_threshold": persona.escalation_threshold,
+                "fallback": persona.fallback,
+            }
+            for persona in service.list_personas()
+        ]
+    }
+
+
 @app.post("/api/chat", summary="问答接口（SSE 流式；stream=false 为调试接口）")
-async def chat(req: ChatRequest, request: Request):
-    resolved = _resolve_session(req)
+async def chat(
+    req: ChatRequest, request: Request, user: AuthUser = Depends(current_user)
+):
+    auth_user_id = (
+        user.user_id if get_platform_settings().auth_enabled else None
+    )
+    resolved = _resolve_session(req, auth_user_id=auth_user_id)
     if isinstance(resolved, JSONResponse):
         return resolved
     session_id, user_id = resolved
+
+    try:
+        validate_npc_id(req.npc_id)
+    except NpcError as exc:
+        return JSONResponse(status_code=400, content=error_body(exc.code, exc.message))
 
     # 先取记忆上下文（此时尚未写入本轮 user），再写 user 消息。
     memory = _memory_payload(session_id, user_id)

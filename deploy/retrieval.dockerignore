@@ -1,0 +1,14 @@
+# 与 retrieval.Dockerfile.dockerignore 相同的白名单；保留此文件以对齐分工计划附录 A 的命名。
+*
+!requirements-retrieval.txt
+!ingestion/
+!ingestion/**
+!retrieval/
+!retrieval/**
+!retrieval_service/
+!retrieval_service/**
+!knowledge_base/
+!knowledge_base/**
+**/__pycache__
+**/*.pyc
+**/.DS_Store

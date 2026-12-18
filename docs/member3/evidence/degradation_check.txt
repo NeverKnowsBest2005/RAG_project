@@ -1,0 +1,26 @@
+$ docker stop m3-retrieval2
+$ APP_DATA_DIR=... RETRIEVAL_BACKEND=http RETRIEVAL_SERVICE_URL=http://127.0.0.1:18102 python - <<...  # TestClient GET /health + kb_search
+2026-12-18 22:46:02,206 INFO httpx2 - HTTP Request: GET http://testserver/health "HTTP/1.1 200 OK"
+2026-12-18 22:46:02,211 WARNING backend.app.retrieval_client - 检索服务不可用，回退进程内检索：调用检索服务失败：ConnectError: [Errno 61] Connection refused
+2026-12-18 22:46:02,214 INFO retrieval.searcher - 已构建知识库索引：/Users/mubarakmusajan/Documents/deepseek-harness/default-workspace/RAG_project_remote/knowledge_base/sample（59 个片段）
+========================================================
+ RAG Chat API v0.2.0 启动自检（契约 v2.0）
+  Python        3.14.7
+  模式            forced_mock
+  供应商           deepseek
+  接口地址          https://api.deepseek.com/v1/chat/completions
+  模型            deepseek-chat
+  密钥            (未配置)
+  超时(秒)         60
+  最大 token      1024
+  温度            0.3
+  最大历史轮数        10
+  CORS          http://localhost:5173, http://localhost:3000, http://127.0.0.1:5173, http://127.0.0.1:3000
+  监听            0.0.0.0:8000
+  检索后端          http
+  检索地址          http://127.0.0.1:18102
+  提示          未检测到可用密钥，已进入 Mock 模式
+                接口协议与真实模式完全一致，可直接联调前端
+========================================================
+GET /health → {'status': 'degraded', 'retrieval': 'degraded', 'retrieval_backend': 'http'}
+kb_search → {'ok': True, 'hit_count': 2, 'degraded': '调用检索服务失败：ConnectError: [Errno 61] Connection refused'}

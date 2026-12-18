@@ -1,7 +1,8 @@
-"""把成员五的偏好存储接口落到 backend SQLite。
+"""把成员五的偏好存储接口落到 backend 数据层。
 
 `memory.preferences.PreferenceService` 只依赖一个 `PreferenceStore` 协议；
-这里提供 SQLite 实现，避免生产环境继续使用进程内字典。
+这里通过 `db_factory` 门面落到当前后端（sqlite / mysql），避免生产环境
+继续使用进程内字典。历史类名 `SqlitePreferenceStore` 保留，避免破坏引用。
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from memory.preferences import (
     PreferenceStore,
 )
 
-from . import db
+from . import db_factory as db
 
 
 class SqlitePreferenceStore(PreferenceStore):

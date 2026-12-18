@@ -1,0 +1,61 @@
+# ============================================================
+# 构建上下文排除清单（S2-01）
+#
+# 放在仓库根而不是 backend/：`docker build -f deploy/backend.Dockerfile .`
+# 的上下文是根目录，只有根目录的 .dockerignore 生效。
+#
+# 目标有两个：
+#   1. 别把密钥和本地数据打进镜像（.env / data / *.db）；
+#   2. 别让上下文膨胀（.venv 有几百 MB，会让每次 build 都重新算哈希）。
+# ============================================================
+
+.git
+.gitignore
+.venv
+venv
+env
+**/__pycache__
+**/*.py[cod]
+**/*.egg-info
+**/.pytest_cache
+**/.coverage
+**/htmlcov
+
+# 密钥与本地数据
+.env
+**/.env
+.env.*
+!*.env.example
+data
+**/data
+*.db
+**/*.db
+*.db-wal
+**/*.db-wal
+*.db-shm
+**/*.db-shm
+secrets
+**/secrets
+*.pem
+**/*.pem
+*.key
+**/*.key
+
+# 不进后端镜像的部分
+frontend
+**/tests
+**/tests/**
+docs
+exp4
+output
+**/*.md
+!requirements*.txt
+# retrieval 镜像需要知识库样例原文（根 .dockerignore 默认排除 markdown）
+!knowledge_base/**/*.md
+!knowledge_base/**/*.markdown
+
+# 编辑器与系统垃圾
+.vscode
+.idea
+.DS_Store
+Thumbs.db

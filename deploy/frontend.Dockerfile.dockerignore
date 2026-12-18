@@ -1,0 +1,20 @@
+
+# 默认排除整个仓库
+**
+
+# 仅保留前端构建所需目录
+!frontend/
+!frontend/**
+
+# 排除本地依赖与构建产物
+frontend/node_modules/
+frontend/dist/
+
+# 排除 Git 和本地环境配置
+frontend/.git/
+frontend/.env
+frontend/.env.*
+
+# 排除日志和缓存
+frontend/*.log
+frontend/.vite/

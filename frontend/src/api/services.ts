@@ -5,9 +5,19 @@ import {
   apiRequest,
   apiUrl,
   jsonBody,
-  ApiError,
-  DEMO_USER_ID
+  ApiError
 } from './client'
+import {
+  buildAuthHeaders,
+  getCurrentUserId
+} from '../auth/requestAuth'
+import { authGuard } from '../auth/authGuard'
+import { authSessionStore } from '../auth/session'
+
+import {
+  PERMISSIONS,
+  requirePermission
+} from '../auth/permissions'
 
 export type JobStage =
   | 'queued' | 'parsing' | 'chunking' | 'embedding'
@@ -67,9 +77,26 @@ export const documentApi = {
 upload(
   file: File,
   kbId?: string,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number) => void,
+  signal?: AbortSignal
 ): Promise<UploadResult> {
   return new Promise((resolve, reject) => {
+    requirePermission(
+      PERMISSIONS.DOCUMENT_UPLOAD
+    )
+
+    const createAbortError = () =>
+      new ApiError(
+        0,
+        'UPLOAD_ABORTED',
+        '上传已取消'
+      )
+
+    if (signal?.aborted) {
+      reject(createAbortError())
+      return
+    }
+
     const xhr = new XMLHttpRequest()
     const form = new FormData()
 
@@ -80,13 +107,39 @@ upload(
       kbId ? { kb_id: kbId } : {}
     )
 
+    authGuard.checkSession()
+
+    const requestSession =
+      authSessionStore.session.value
+
+    const headers = buildAuthHeaders()
+
     xhr.open('POST', url)
-    xhr.setRequestHeader('X-User-Id', DEMO_USER_ID)
+
+    headers.forEach((value, name) => {
+      xhr.setRequestHeader(name, value)
+    })
+
     xhr.responseType = 'json'
 
-    // 监听真实文件传输进度
-    xhr.upload.onprogress = (event) => {
-      if (event.lengthComputable && event.total > 0) {
+    const abortUpload = () => {
+      xhr.abort()
+    }
+
+    const cleanup = () => {
+      signal?.removeEventListener(
+        'abort',
+        abortUpload
+      )
+    }
+
+    xhr.upload.onprogress = event => {
+      if (signal?.aborted) return
+
+      if (
+        event.lengthComputable &&
+        event.total > 0
+      ) {
         const percent = Math.round(
           event.loaded / event.total * 100
         )
@@ -95,9 +148,22 @@ upload(
     }
 
     xhr.onload = () => {
+      authGuard.handleHttpStatus(
+        xhr.status,
+        requestSession
+      )
+
+      if (signal?.aborted) {
+        reject(createAbortError())
+        return
+      }
+
       const body = xhr.response
 
-      if (xhr.status >= 200 && xhr.status < 300) {
+      if (
+        xhr.status >= 200 &&
+        xhr.status < 300
+      ) {
         if (!body?.doc_id) {
           reject(new ApiError(
             xhr.status,
@@ -109,18 +175,21 @@ upload(
 
         resolve({
           document: body,
-          deduped: xhr.status === 200 ||
-                   body.dedupe === true
+
+          deduped:
+            xhr.status === 200 ||
+            body.dedupe === true
         })
       } else {
         reject(new ApiError(
           xhr.status,
           body?.error?.code ||
-            body?.code ||
-            `HTTP_${xhr.status}`,
+          body?.code ||
+          `HTTP_${xhr.status}`,
+
           body?.error?.message ||
-            body?.message ||
-            '文件上传失败'
+          body?.message ||
+          '文件上传失败'
         ))
       }
     }
@@ -134,37 +203,139 @@ upload(
     }
 
     xhr.onabort = () => {
-      reject(new ApiError(
-        0,
-        'UPLOAD_ABORTED',
-        '上传已取消'
-      ))
+      reject(createAbortError())
     }
 
-    xhr.send(form)
+    xhr.onloadend = cleanup
+
+    signal?.addEventListener(
+      'abort',
+      abortUpload,
+      { once: true }
+    )
+
+    if (signal?.aborted) {
+      cleanup()
+      reject(createAbortError())
+      return
+    }
+
+    try {
+      console.log('[上传请求] 即将发送 XHR')
+      xhr.send(form)
+    } catch (error) {
+      cleanup()
+      reject(error)
+    }
   })
 },
   
   list(params: { kb_id?: string; status?: string; q?: string; limit?: number; offset?: number } = {}) {
+    requirePermission(PERMISSIONS.KB_READ)
     return apiRequest<DocumentListResponse>(
       '/api/documents', {}, params
     )
   },
   detail(docId: string) {
+    requirePermission(PERMISSIONS.KB_READ)
     return apiRequest<DocumentRecord>(`/api/documents/${id(docId)}`)
   },
   remove(docId: string) {
+    requirePermission(PERMISSIONS.DOCUMENT_DELETE)
     return apiRequest<unknown>(`/api/documents/${id(docId)}`, { method: 'DELETE' })
   },
   reindex(docId: string) {
+    requirePermission(PERMISSIONS.DOCUMENT_REINDEX)
     return apiRequest<unknown>(`/api/documents/${id(docId)}/reindex`, { method: 'POST' })
   },
   content(docId: string, locator: { around_line?: number; page?: number }) {
+    requirePermission(PERMISSIONS.KB_READ)
     return apiRequest<DocumentContext>(`/api/documents/${id(docId)}/content`, {}, locator)
   },
   fileUrl(docId: string) {
+    requirePermission(PERMISSIONS.DOCUMENT_DOWNLOAD)
     // 仅在允许普通 URL 访问的同源/已配置认证场景下使用。
     return apiUrl(`/api/documents/${id(docId)}/file`)
+  },
+  async fetchFile(
+    docId: string,
+    signal?: AbortSignal
+  ): Promise<Blob> {
+    authGuard.checkSession()
+
+    requirePermission(
+      PERMISSIONS.DOCUMENT_DOWNLOAD
+    )
+
+    const requestSession =
+      authSessionStore.session.value
+
+    const headers = buildAuthHeaders()
+
+    headers.set(
+      'Accept',
+      'application/pdf'
+    )
+
+    const response = await fetch(
+      apiUrl(
+        `/api/documents/${id(docId)}/file`
+      ),
+      {
+        method: 'GET',
+        headers,
+        signal
+      }
+    )
+
+    authGuard.handleHttpStatus(
+      response.status,
+      requestSession
+    )
+
+    if (!response.ok) {
+      const body = await response
+        .json()
+        .catch(() => ({}))
+
+      throw new ApiError(
+        response.status,
+
+        body?.error?.code ||
+        body?.code ||
+        `HTTP_${response.status}`,
+
+        body?.error?.message ||
+        body?.message ||
+        '无法获取原始文件'
+      )
+    }
+
+    const blob = await response.blob()
+
+    if (
+      signal?.aborted ||
+      authSessionStore.session.value !==
+        requestSession
+    ) {
+      throw new DOMException(
+        '文件请求已取消',
+        'AbortError'
+      )
+    }
+
+    if (
+      !blob.type
+        .toLowerCase()
+        .startsWith('application/pdf')
+    ) {
+      throw new ApiError(
+        response.status,
+        'INVALID_FILE_TYPE',
+        '后端未返回有效的 PDF 文件'
+      )
+    }
+    return blob
   },
 }
 
@@ -177,10 +348,12 @@ export const jobApi = {
 
 export const sessionApi = {
   list(_userId?: string) {
+    requirePermission( PERMISSIONS.SESSION_MANAGE )
     return apiRequest<unknown>('/api/sessions')
   },
 
   create(data: { title?: string } = {}) {
+    requirePermission( PERMISSIONS.SESSION_MANAGE )
     return apiRequest<unknown>('/api/sessions', {
       method: 'POST',
       body: jsonBody(data)
@@ -188,6 +361,7 @@ export const sessionApi = {
   },
 
   rename(sessionId: string, title: string) {
+    requirePermission( PERMISSIONS.SESSION_MANAGE )
     return apiRequest<unknown>(
       `/api/sessions/${id(sessionId)}`,
       {
@@ -198,6 +372,7 @@ export const sessionApi = {
   },
 
   remove(sessionId: string) {
+    requirePermission( PERMISSIONS.SESSION_MANAGE )
     return apiRequest<unknown>(
       `/api/sessions/${id(sessionId)}`,
       { method: 'DELETE' }
@@ -208,6 +383,7 @@ export const sessionApi = {
     sessionId: string,
     params: { limit?: number; offset?: number } = {}
   ) {
+    requirePermission( PERMISSIONS.SESSION_MANAGE )
     return apiRequest<unknown>(
       `/api/sessions/${id(sessionId)}/messages`,
       {},
@@ -216,27 +392,47 @@ export const sessionApi = {
   }
 }
 
+function requireCurrentUser(userId: string): void {
+  if (userId !== getCurrentUserId()) {
+    throw new ApiError(
+      403,
+      'USER_ID_MISMATCH',
+      '不允许访问其他用户的个人记忆数据'
+    )
+  }
+}
+
 export const preferenceApi = {
   list(userId: string) {
+    requirePermission( PERMISSIONS.MEMORY_MANAGE )
+    requireCurrentUser(userId)
     return apiRequest<unknown>(`/api/users/${id(userId)}/preferences`)
   },
   // PUT 的具体 JSON 请求体形状待正式契约确认。
   put(userId: string, key: string, value: string) {
+    requirePermission( PERMISSIONS.MEMORY_MANAGE )
+    requireCurrentUser(userId)
     return apiRequest<unknown>(`/api/users/${id(userId)}/preferences/${id(key)}`, {
       method: 'PUT', body: jsonBody({ value }),
     })
   },
   remove(userId: string, key: string) {
+    requirePermission( PERMISSIONS.MEMORY_MANAGE )
+    requireCurrentUser(userId)
     return apiRequest<unknown>(`/api/users/${id(userId)}/preferences/${id(key)}`, {
       method: 'DELETE',
     })
   },
   memorySettings(userId: string) {
+    requirePermission( PERMISSIONS.MEMORY_MANAGE )
+    requireCurrentUser(userId)
     return apiRequest<{ inference_enabled: boolean }>(
       `/api/users/${id(userId)}/memory-settings`
     )
   },
   updateMemorySettings(userId: string, inferenceEnabled: boolean) {
+    requirePermission( PERMISSIONS.MEMORY_MANAGE )
+    requireCurrentUser(userId)
     return apiRequest<{ inference_enabled: boolean }>(
       `/api/users/${id(userId)}/memory-settings`,
       {

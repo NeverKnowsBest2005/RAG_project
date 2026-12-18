@@ -27,6 +27,10 @@ __pycache__/
 venv/
 env/
 ENV/
+# 允许 deploy/env 下的示例模板入库，真实部署 env 文件仍不提交
+!deploy/env/
+!deploy/env/*.env.example
+deploy/env/*.env
 
 # Python packaging
 build/

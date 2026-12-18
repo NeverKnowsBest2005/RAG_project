@@ -140,14 +140,38 @@ class JsonVectorStore(BaseVectorStore):
 class ChromaVectorStore(BaseVectorStore):
     backend = "chroma"
 
-    def __init__(self, path: Path, collection: str, *, dimension: int) -> None:
+    def __init__(
+        self,
+        path: Path,
+        collection: str,
+        *,
+        dimension: int,
+        mode: str | None = None,
+        host: str | None = None,
+        port: int | None = None,
+        ssl: bool | None = None,
+    ) -> None:
         import chromadb  # type: ignore
 
         self.path = Path(path)
         self.collection_name = collection
         self.dimension = int(dimension)
-        self.path.mkdir(parents=True, exist_ok=True)
-        self._client: Any = chromadb.PersistentClient(path=str(self.path))
+        self.mode = (mode or os.getenv("CHROMA_MODE") or "persistent").strip().lower()
+        if self.mode in {"http", "remote"}:
+            self.mode = "server"
+        if self.mode not in {"persistent", "server"}:
+            raise ValueError(f"CHROMA_MODE 只支持 persistent / server，收到：{self.mode}")
+        self.host = host or os.getenv("CHROMA_HOST") or "localhost"
+        self.port = int(port or os.getenv("CHROMA_PORT") or 8000)
+        if ssl is None:
+            ssl = (os.getenv("CHROMA_SSL") or "").strip().lower() in {"1", "true", "yes", "on"}
+        self.ssl = bool(ssl)
+        if self.mode == "server":
+            # 第三阶段：Chroma 以独立容器运行，客户端只通过 HTTP 查询/写入。
+            self._client: Any = chromadb.HttpClient(host=self.host, port=self.port, ssl=self.ssl)
+        else:
+            self.path.mkdir(parents=True, exist_ok=True)
+            self._client = chromadb.PersistentClient(path=str(self.path))
         try:
             self._collection: Any = self._client.get_or_create_collection(
                 name=collection,
@@ -186,7 +210,16 @@ class ChromaVectorStore(BaseVectorStore):
     def query(self, embedding: list[float], top_k: int = 10, filters: dict[str, Any] | None = None) -> list[dict[str, Any]]:
         where = None
         if filters:
-            clauses = [{key: value} for key, value in filters.items() if value is not None]
+            clauses = []
+            for key, value in filters.items():
+                if value is None:
+                    continue
+                # 检索服务契约使用 doc_ids；Chroma metadata 字段名为 doc_id。
+                if key == "doc_ids":
+                    key = "doc_id"
+                if isinstance(value, (list, tuple, set)):
+                    value = {"$in": list(value)}
+                clauses.append({key: value})
             if len(clauses) == 1:
                 where = clauses[0]
             elif clauses:
@@ -217,8 +250,36 @@ class ChromaVectorStore(BaseVectorStore):
     def count(self) -> int:
         return int(self._collection.count())
 
+    def list_chunks(self) -> list[dict[str, Any]]:
+        """返回全部片段的平面结构，供 /search 的 BM25 部分在无本地 chunks 文件时使用。"""
+        data = self._collection.get(include=["documents", "metadatas"])
+        ids = data.get("ids") or []
+        documents = data.get("documents") or []
+        metadatas = data.get("metadatas") or []
+        chunks: list[dict[str, Any]] = []
+        for index, chunk_id in enumerate(ids):
+            metadata = dict(metadatas[index] or {}) if index < len(metadatas) else {}
+            locator = metadata.get("locator")
+            if isinstance(locator, str):
+                try:
+                    metadata["locator"] = json.loads(locator)
+                except ValueError:
+                    pass
+            chunk = dict(metadata)
+            chunk["chunk_id"] = str(chunk_id)
+            chunk["text"] = documents[index] if index < len(documents) else ""
+            chunks.append(chunk)
+        return chunks
+
     def health(self) -> dict[str, Any]:
-        return {"backend": self.backend, "ok": True, "path": str(self.path), "collection": self.collection_name, "count": self.count()}
+        return {
+            "backend": self.backend,
+            "ok": True,
+            "path": str(self.path),
+            "collection": self.collection_name,
+            "count": self.count(),
+            "mode": self.mode,
+        }
 
     def close(self) -> None:
         """Release Chroma native files (important on Windows before temp cleanup)."""
@@ -240,10 +301,23 @@ def get_vector_store(
     backend: str | None = None,
 ) -> BaseVectorStore:
     selected = (backend or os.getenv("VECTOR_STORE") or "auto").lower()
+    chroma_mode = (os.getenv("CHROMA_MODE") or "persistent").lower()
+    if chroma_mode in {"http", "remote"}:
+        chroma_mode = "server"
+    chroma_kwargs = {
+        "mode": chroma_mode,
+        "host": os.getenv("CHROMA_HOST") or "localhost",
+        "port": int(os.getenv("CHROMA_PORT") or 8000),
+        "ssl": (os.getenv("CHROMA_SSL") or "").lower() in {"1", "true", "yes", "on"},
+    }
     if selected in {"chroma", "auto"}:
         try:
-            return ChromaVectorStore(data_dir / "chroma", collection, dimension=dimension)
+            return ChromaVectorStore(data_dir / "chroma", collection, dimension=dimension, **chroma_kwargs)
         except Exception as exc:  # noqa: BLE001 - optional dependency or native failure
+            # 服务端模式不能悄悄退回 JSON：检索服务需要把 Chroma 不可用报告为
+            # degraded，而不是对用户假装“向量检索正常”。
+            if chroma_mode == "server":
+                raise
             if selected == "chroma":
                 return JsonVectorStore(data_dir / "vectors" / f"{collection}.json", fallback_reason=f"chroma unavailable: {type(exc).__name__}")
             return JsonVectorStore(data_dir / "vectors" / f"{collection}.json", fallback_reason=f"chroma unavailable: {type(exc).__name__}")

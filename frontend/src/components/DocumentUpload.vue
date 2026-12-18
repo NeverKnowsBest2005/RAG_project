@@ -42,6 +42,10 @@ const visibleJobs = computed(() =>
 let nextId = 0
 let mounted = true
 
+// 保存每个上传任务的取消控制器
+const uploadControllers =
+  new Map<string, AbortController>()
+
 function getExt(name: string): string {
   return name.split('.').pop()?.toLowerCase() || ''
 }
@@ -73,7 +77,14 @@ function validate(file: File): string {
 }
 
 async function uploadJob(job: UploadJob) {
-  if (job.busy) return
+  if (!mounted || job.busy) return
+
+  const controller = new AbortController()
+
+  uploadControllers.set(
+    job.id,
+    controller
+  )
 
   job.busy = true
   job.status = 'uploading'
@@ -84,14 +95,25 @@ async function uploadJob(job: UploadJob) {
     const result = await documentApi.upload(
       job.file,
       undefined,
-      (percent) => {
-        if (mounted) {
+
+      percent => {
+        if (
+          mounted &&
+          !controller.signal.aborted
+        ) {
           job.progress = percent
         }
-      }
+      },
+
+      controller.signal
     )
 
-    if (!mounted) return
+    if (
+      !mounted ||
+      controller.signal.aborted
+    ) {
+      return
+    }
 
     const record = result.document
 
@@ -109,11 +131,17 @@ async function uploadJob(job: UploadJob) {
 
     emit('upload-done', record)
 
-    // 上传结束，交给下方文档列表管理
-    jobs.value = jobs.value.filter(j => j.id !== job.id)
+    jobs.value = jobs.value.filter(
+      j => j.id !== job.id
+    )
 
   } catch (error) {
-    if (!mounted) return
+    if (
+      !mounted ||
+      controller.signal.aborted
+    ) {
+      return
+    }
 
     job.status = 'failed'
 
@@ -123,8 +151,17 @@ async function uploadJob(job: UploadJob) {
         ? error.message
         : '文件上传失败'
 
-    errorMsg.value = `${job.fileName}：${job.error}`
+    errorMsg.value =
+      `${job.fileName}：${job.error}`
+
   } finally {
+    if (
+      uploadControllers.get(job.id) ===
+      controller
+    ) {
+      uploadControllers.delete(job.id)
+    }
+
     job.busy = false
   }
 }
@@ -188,6 +225,19 @@ function triggerPick() {
 
 onBeforeUnmount(() => {
   mounted = false
+
+  // 取消所有仍在进行的上传
+  for (
+    const controller
+    of uploadControllers.values()
+  ) {
+    controller.abort()
+  }
+
+  uploadControllers.clear()
+
+  // 释放本地文件对象及任务状态
+  jobs.value = []
 })
 </script>
 

@@ -24,7 +24,14 @@ from app.main import app  # noqa: E402
 
 
 @pytest.fixture(scope="session")
-def client():
+def client(tmp_path_factory):
+    # 隔离测试数据：v1 测试不落盘到仓库的 data/，避免上次运行残留污染下次检索。
+    # 检索在 data 为空时会自动回退只读的 sample KB（knowledge_base/sample）。
+    data_dir = tmp_path_factory.mktemp("rag-data")
+    os.environ["APP_DATA_DIR"] = str(data_dir)
     get_settings.cache_clear()
+    from app.config import get_upload_settings
+
+    get_upload_settings.cache_clear()
     with TestClient(app) as test_client:
         yield test_client

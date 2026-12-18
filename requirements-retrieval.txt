@@ -1,0 +1,10 @@
+# 成员三：rag-retrieval:1.0 的唯一运行依赖（只装检索/入库所需，不装 torch、onnxruntime）
+fastapi>=0.110,<1.0
+uvicorn>=0.27,<1.0
+pydantic>=2.5,<3.0
+httpx>=0.27,<1.0
+chromadb-client==1.5.9
+minio>=7.2,<8.0
+pypdf>=5.0
+python-docx>=1.1
+beautifulsoup4>=4.12

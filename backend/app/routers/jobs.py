@@ -2,13 +2,18 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
-from ..db import get_job, init_db
+from .. import db_factory as db
+from ..auth.deps import current_user
 from ..errors import error_body
 
-router = APIRouter(prefix="/api/jobs", tags=["jobs"])
+router = APIRouter(
+    prefix="/api/jobs",
+    tags=["jobs"],
+    dependencies=[Depends(current_user)],
+)
 
 
 def _payload(job: dict[str, Any]) -> dict[str, Any]:
@@ -31,8 +36,8 @@ def _payload(job: dict[str, Any]) -> dict[str, Any]:
 
 @router.get("/{job_id}")
 async def get_job_by_id(job_id: str) -> JSONResponse:
-    init_db()
-    job = get_job(job_id)
+    db.init_db()
+    job = db.get_job(job_id)
     if job is None:
         return JSONResponse(
             status_code=404,

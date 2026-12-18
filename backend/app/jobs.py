@@ -16,9 +16,10 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import db
-from .config import get_upload_settings
+from . import db_factory as db
+from .config import get_platform_settings, get_upload_settings
 from .ingest import IngestError, ingest_document
+from .object_store import get_storage, original_key
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +31,144 @@ _lock = threading.Lock()
 _scheduled: set[str] = set()
 
 
-def _document_path(doc_id: str) -> Path | None:
-    matches = list(get_upload_settings().upload_dir.glob(f"{doc_id}/original.*"))
-    return matches[0] if matches else None
+def _relative_source_path(path: Path) -> str:
+    """引用里展示的仓库相对路径（与 v2 source_path 字段同口径）。"""
+    try:
+        from .config import REPO_ROOT
+
+        return path.resolve().relative_to(REPO_ROOT).as_posix()
+    except (OSError, ValueError):
+        return str(path)
+
+
+def _remote_ingest_payload(
+    document: dict, path: Path, object_key: str | None = None
+) -> dict:
+    """构造 /ingest 载荷：S3 对象优先 object_key；否则用共享路径。"""
+    import os
+
+    doc_id = str(document["doc_id"])
+    version = int(document.get("version") or 1)
+    display_path = _relative_source_path(path)
+    storage_backend = get_platform_settings().storage_backend
+    object_key = (
+        object_key
+        or document.get("storage_key")
+        or document.get("object_key")
+    )
+    if not object_key and (os.getenv("RETRIEVAL_UPLOAD_SOURCE") or "").lower() == "object":
+        object_key = f"{doc_id}/{version}/{path.name}"
+
+    payload: dict = {
+        "doc_id": doc_id,
+        "kb_id": str(document.get("kb_id") or "default"),
+        "department": str(document.get("department") or "public"),
+        "version": version,
+        "filename": path.name,
+        "mime": str(document.get("mime") or ""),
+        "source_path": display_path,
+    }
+    use_object = bool(object_key) and (
+        storage_backend == "s3"
+        or (os.getenv("RETRIEVAL_UPLOAD_SOURCE") or "").lower() == "object"
+    )
+    if use_object:
+        payload["object_key"] = str(object_key)
+    else:
+        # /ingest 的 path/source_path 二选一；用相对仓库根的共享路径。
+        payload.pop("source_path")
+        payload["path"] = display_path
+    return payload
+
+
+def _run_remote_job(
+    job_id: str, doc_id: str, document: dict, path: Path, job: dict, object_key: str | None = None
+) -> str:
+    """尝试把入库交给 rag-retrieval。返回 success / failed / unavailable。"""
+    from .retrieval_client import (
+        RetrievalServiceError,
+        client_from_settings,
+        remote_enabled,
+        wait_for_ingest,
+    )
+
+    if not remote_enabled():
+        return "unavailable"
+    attempt = int(job.get("attempts") or 0) + 1
+    db.update_document(doc_id, status="processing", error_code=None, error_message=None)
+    db.update_job(
+        job_id,
+        status="processing",
+        stage="queued",
+        progress=5,
+        attempts=attempt,
+        error_code=None,
+        error_message=None,
+    )
+    try:
+        client = client_from_settings()
+        submitted = client.submit_ingest(
+            _remote_ingest_payload(document, path, object_key)
+        )
+        remote_id = str(submitted.get("job_id") or "")
+        if not remote_id:
+            raise RetrievalServiceError(
+                "检索服务 /ingest 未返回 job_id", code="RETRIEVAL_BAD_RESPONSE"
+            )
+
+        def on_progress(remote_job: dict) -> None:
+            if remote_job.get("status") in {"succeeded", "failed"}:
+                return
+            db.update_job(
+                job_id,
+                status="processing",
+                stage=str(remote_job.get("stage") or "parsing"),
+                progress=int(remote_job.get("progress") or 0),
+                attempts=attempt,
+                error_code=None,
+                error_message=None,
+            )
+            db.update_document(doc_id, status="processing")
+
+        final = wait_for_ingest(remote_id, progress_cb=on_progress, client=client)
+    except RetrievalServiceError as exc:
+        logger.warning("远端入库不可用，回退本地入库 job_id=%s：%s", job_id, exc)
+        return "unavailable"
+    except Exception:  # noqa: BLE001
+        logger.exception("远端入库调用异常 job_id=%s", job_id)
+        return "unavailable"
+
+    if final.get("status") == "failed":
+        error = final.get("error") or {}
+        code = str(error.get("code") or "INGEST_FAILED")
+        message = str(error.get("message") or "检索服务入库失败")
+        _fail(job_id, doc_id, code, message)
+        return "failed"
+
+    db.update_document(
+        doc_id,
+        status="ready",
+        chunk_count=int(final.get("chunk_count") or 0),
+        embedding_model=str(final.get("embedding_model") or ""),
+        error_code=None,
+        error_message=None,
+    )
+    db.update_job(
+        job_id,
+        status="ready",
+        stage="ready",
+        progress=100,
+        attempts=attempt,
+        error_code=None,
+        error_message=None,
+    )
+    logger.info(
+        "远端入库成功 job_id=%s remote_job_id=%s chunks=%s",
+        job_id,
+        final.get("job_id"),
+        final.get("chunk_count"),
+    )
+    return "success"
 
 
 def _set_document_error(doc_id: str, code: str, message: str, *, status: str) -> None:
@@ -59,39 +195,67 @@ def _fail(job_id: str, doc_id: str, code: str, message: str) -> None:
 def _run_delete(job: dict) -> None:
     doc_id = str(job["doc_id"])
     settings = get_upload_settings()
-    doc_dir = settings.upload_dir / doc_id
+    document = db.get_document(doc_id)
+    kb_id = str((document or {}).get("kb_id") or "default")
     try:
-        if doc_dir.exists():
-            for path in doc_dir.glob("*"):
-                if path.is_file():
-                    path.unlink()
-            try:
-                doc_dir.rmdir()
-            except OSError:
-                pass
+        # 原文件在对象存储里（local 后端就是 data/uploads/{doc_id}/）。
+        get_storage().delete_prefix(doc_id)
         chunks = settings.data_dir / "chunks" / f"{doc_id}.json"
         if chunks.exists():
             chunks.unlink()
-        # The vector record is part of the document; remove it with the files.
-        try:
-            from ingestion.embedding import get_embedding_provider
-            from retrieval.vector_store import collection_name, get_vector_store
-
-            provider = get_embedding_provider()
-            store = get_vector_store(
-                data_dir=settings.data_dir,
-                collection=collection_name("kb", provider.fingerprint),
-                dimension=provider.dimension,
-            )
-            try:
-                store.delete_document(doc_id)
-            finally:
-                store.close()
-        except Exception:  # noqa: BLE001 - vector cleanup must not block deletion
-            logger.exception("清理文档向量失败 doc_id=%s", doc_id)
     except OSError as exc:
         _fail(job["job_id"], doc_id, "DELETE_FAILED", f"清理文件失败：{exc}")
         return
+
+    # 3.4：远端检索启用时调用检索服务 delete_by_doc；失败只标任务失败，
+    # 文档元数据已经软删，用户视角保持已删除。
+    try:
+        from .retrieval_client import (
+            RetrievalServiceError,
+            client_from_settings,
+            remote_enabled,
+        )
+
+        if remote_enabled():
+            try:
+                client_from_settings().delete_by_doc(doc_id, kb_id)
+            except RetrievalServiceError as exc:
+                logger.warning("检索服务删除向量失败 doc_id=%s：%s", doc_id, exc)
+                db.update_job(
+                    job["job_id"],
+                    status="failed",
+                    stage="failed",
+                    progress=0,
+                    error_code="VECTOR_DELETE_FAILED",
+                    error_message=exc.message,
+                )
+                if document is not None:
+                    db.update_document(
+                        doc_id,
+                        error_code="VECTOR_DELETE_FAILED",
+                        error_message=exc.message,
+                    )
+                return
+    except Exception:  # noqa: BLE001 - 配置异常/本地模式；本地向量清理继续
+        logger.exception("调用检索服务删除向量异常 doc_id=%s", doc_id)
+
+    # 本地/回退路径：The vector record is part of the document; remove it with the files.
+    try:
+        from ingestion.embedding import get_embedding_provider
+        from retrieval.vector_store import collection_name, get_vector_store
+
+        provider = get_embedding_provider()
+        store = get_vector_store(
+            data_dir=settings.data_dir,
+            collection=collection_name("kb", provider.fingerprint),
+            dimension=provider.dimension,
+        )
+        try:
+            store.delete_document(doc_id)
+        finally:
+            store.close()
+    except Exception:  # noqa: BLE001 - vector cleanup must not block deletion
+        logger.exception("清理文档向量失败 doc_id=%s", doc_id)
     db.update_job(
         job["job_id"],
         status="ready",
@@ -120,12 +284,32 @@ def _run_job(job_id: str) -> None:
         _fail(job_id, doc_id, "DOC_NOT_FOUND", "文档不存在或已删除")
         return
 
-    path = _document_path(doc_id)
-    if path is None:
+    key = original_key(doc_id)
+    if key is None:
         _fail(job_id, doc_id, "DOC_NOT_FOUND", "原文文件不存在，无法入库")
         return
 
-    attempts = int(job["attempts"])
+    # S3 后端会先把对象下载到临时文件；local 后端直接返回真实路径。
+    path, is_temp = get_storage().materialize(key)
+    try:
+        # 第三阶段：显式开启远端检索时才走；默认 RETRIEVAL_BACKEND=local 全走旧路径。
+        from .retrieval_client import remote_enabled
+
+        if remote_enabled():
+            outcome = _run_remote_job(job_id, doc_id, document, path, job, object_key=key)
+            if outcome in {"success", "failed"}:
+                return
+            logger.warning("job_id=%s 远端入库不可用，改用本地 fallback", job_id)
+            job = db.get_job(job_id) or job
+        _run_ingest(job_id, doc_id, document, path, int(job["attempts"]))
+    finally:
+        if is_temp:
+            path.unlink(missing_ok=True)
+
+
+def _run_ingest(
+    job_id: str, doc_id: str, document: dict, path: Path, attempts: int
+) -> None:
     last_error: IngestError | None = None
     while attempts < MAX_ATTEMPTS and not _stop.is_set():
         attempts += 1

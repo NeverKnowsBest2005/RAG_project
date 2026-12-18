@@ -15,18 +15,44 @@
               </button>
             </header>
 
-            <a
-              v-if="originalFileUrl"
-              :href="originalFileUrl"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="original-file-link"
-            >
-              {{ isPdfMode && page_no > 0
-                ? `查看 PDF 原文 · 第 ${page_no} 页`
-                : '查看原始文件'
-              }}
-            </a>
+<div
+  v-if="canOpenOriginal"
+  class="original-file-actions"
+>
+  <button
+    v-if="!originalFileUrl"
+    type="button"
+    class="original-file-link"
+    :disabled="fileLoading"
+    @click="loadOriginalFile"
+  >
+    {{ fileLoading
+      ? '正在获取 PDF 原文…'
+      : '获取 PDF 原文'
+    }}
+  </button>
+
+  <a
+    v-else
+    :href="pdfPreviewUrl"
+    target="_blank"
+    rel="noopener noreferrer"
+    class="original-file-link"
+  >
+    {{ page_no > 0
+      ? `查看 PDF 原文 · 第 ${page_no} 页`
+      : '查看原始文件'
+    }}
+  </a>
+
+  <p
+    v-if="fileError"
+    class="original-file-error"
+    role="alert"
+  >
+    {{ fileError }}
+  </p>
+</div>
 
             <!-- Body -->
             <div class="drawer-body">
@@ -100,7 +126,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, watch } from 'vue'
+import {
+  ref,
+  computed,
+  watch,
+  onBeforeUnmount
+} from 'vue'
+import {
+  PERMISSIONS,
+  hasPermission
+} from '../auth/permissions'
+import { authSessionStore } from '../auth/session'
 import {
   FileText,
   FileX,
@@ -145,19 +181,95 @@ const isPdfMode = computed(() =>
   /\.pdf$/i.test(props.doc_name)
 )
 
-const originalFileUrl = computed(() => {
-  // 后端 /file 只允许 ready 的 PDF，文本引用不提供原文件下载链接。
-  if (!props.doc_id || !isPdfMode.value) return ''
-
-  const url = documentApi.fileUrl(
-    String(props.doc_id)
+const canOpenOriginal = computed(() =>
+  Boolean(props.doc_id) &&
+  isPdfMode.value &&
+  hasPermission(
+    PERMISSIONS.DOCUMENT_DOWNLOAD
   )
+)
 
-  if (props.page_no > 0) {
-    return `${url}#page=${props.page_no}`
+const fileLoading = ref(false)
+const fileError = ref('')
+const originalFileUrl = ref('')
+
+let fileController: AbortController | null = null
+
+function clearOriginalFile() {
+  fileController?.abort()
+  fileController = null
+
+  if (originalFileUrl.value) {
+    URL.revokeObjectURL(
+      originalFileUrl.value
+    )
   }
 
-  return url
+  originalFileUrl.value = ''
+  fileLoading.value = false
+  fileError.value = ''
+}
+
+async function loadOriginalFile() {
+  if (
+    !props.visible ||
+    !canOpenOriginal.value ||
+    fileLoading.value
+  ) {
+    return
+  }
+
+  clearOriginalFile()
+
+  const controller = new AbortController()
+
+  fileController = controller
+  fileLoading.value = true
+
+  try {
+    const blob = await documentApi.fetchFile(
+      String(props.doc_id),
+      controller.signal
+    )
+
+    if (
+      controller.signal.aborted ||
+      fileController !== controller ||
+      !props.visible ||
+      !canOpenOriginal.value
+    ) {
+      return
+    }
+
+    originalFileUrl.value =
+      URL.createObjectURL(blob)
+
+  } catch (e: unknown) {
+    if (
+      controller.signal.aborted ||
+      fileController !== controller
+    ) {
+      return
+    }
+
+    fileError.value = e instanceof Error
+      ? e.message
+      : '原始文件加载失败'
+
+  } finally {
+    if (fileController === controller) {
+      fileLoading.value = false
+      fileController = null
+    }
+  }
+}
+
+const pdfPreviewUrl = computed(() => {
+  if (!originalFileUrl.value) return ''
+
+  return props.page_no > 0
+    ? `${originalFileUrl.value}#page=${props.page_no}`
+    : originalFileUrl.value
 })
 
 function handleClose() {
@@ -185,8 +297,9 @@ async function fetchContext() {
     }
 
     if (isPdfMode.value) {
-      error.value =
-        '请通过上方链接查看 PDF 原始文件'
+      error.value = canOpenOriginal.value
+        ? '请通过上方按钮获取并查看 PDF 原始文件'
+        : '当前角色没有查看 PDF 原始文件的权限'
       return
     }
 
@@ -249,6 +362,7 @@ watch(
     props.snippet
   ],
   () => {
+    clearOriginalFile()
     if (props.visible) {
       void fetchContext()
     } else {
@@ -257,6 +371,23 @@ watch(
   },
   { immediate: true }
 )
+
+watch(
+  [
+    authSessionStore.session,
+    canOpenOriginal
+  ],
+  () => {
+    clearOriginalFile()
+  },
+  { flush: 'sync' }
+)
+
+onBeforeUnmount(() => {
+  contextRequestSeq++
+
+  clearOriginalFile()
+})
 </script>
 
 <style scoped>
@@ -510,5 +641,29 @@ watch(
   font-size: 13px;
   text-decoration: underline;
   border-bottom: 1px solid #e5e7eb;
+}
+
+.original-file-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+
+button.original-file-link {
+  border: none;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+button.original-file-link:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.original-file-error {
+  margin: 6px 20px;
+  color: #dc2626;
+  font-size: 13px;
+  line-height: 1.6;
 }
 </style>

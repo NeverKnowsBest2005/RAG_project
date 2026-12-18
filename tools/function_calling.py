@@ -56,11 +56,27 @@ def _kb_search_handler(args: dict[str, Any]) -> dict[str, Any]:
 
     参数在这里已经由 `execute_tool` 校验过，所以可以放心直接用。
     """
-    result = _retrieval_search(args["query"], args["top_k"])
+    # 第三阶段：仅在 RETRIEVAL_BACKEND=http 且配置了地址时走独立检索服务；
+    # 默认仍是旧进程内实现，测试仍可 monkeypatch 模块级 _retrieval_search。
+    try:
+        from backend.app.retrieval_client import remote_enabled, search as service_search
+
+        if remote_enabled():
+            result = service_search(args["query"], args["top_k"])
+        else:
+            result = _retrieval_search(args["query"], args["top_k"])
+    except ImportError:
+        # tools/ 也能作为顶层包单独使用，不强制依赖 backend 包。
+        result = _retrieval_search(args["query"], args["top_k"])
     hits = result.get("hits") if isinstance(result, dict) else None
     if not isinstance(hits, list):
         hits = []
-    return {"hits": hits, "hit_count": len(hits)}
+    data: dict[str, Any] = {"hits": hits, "hit_count": len(hits)}
+    # 远端检索失败但本地 fallback 成功时，把降级原因交给 Agent/前端显示；
+    # 正常路径不出现这个键，第二阶段的旧断言完全不变。
+    if isinstance(result, dict) and result.get("degraded"):
+        data["degraded"] = str(result["degraded"])
+    return data
 
 
 register_tool(

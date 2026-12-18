@@ -1,0 +1,18 @@
+[PASS] GET /health 无 token 可访问（200）：200
+[PASS] health.status == ok：ok
+[PASS] health.contract_version == 3.0：3.0
+[PASS] health.chroma 已填入镜像约定版本：1.5.9
+[PASS] health.embedding == hash-256：hash-256
+[PASS] POST /search 缺 token → 401：401
+[PASS] POST /search 错 token → 401：401
+[PASS] GET /stats 向量数 > 0：287 vectors / 7 docs
+[PASS] POST /search → 200：200
+[PASS] search 返回非空 hits：5
+[PASS] hit 字段集合符合 v3 契约：['chunk_id', 'chunk_index', 'doc_id', 'doc_name', 'end_line', 'locator', 'page_no', 'score', 'source_path', 'start_line', 'text']
+[PASS] 首个 hit 有 chunk_id/doc_name/text：HR-FAQ / 05-常见问题FAQ.md
+[PASS] hybrid 未降级（degraded 为空）：无
+[PASS] search.took_ms 为整数且本次 < 300ms：server=23ms, client=25.1ms
+[PASS] 未知 job → 404 + JOB_NOT_FOUND：404
+[PASS] delete_by_doc 幂等（不存在也 200）：{'ok': True, 'doc_id': '__m3_nonexistent_doc__', 'deleted': 0}
+
+16/16 PASS；结果写入 docs/member3/service_acceptance.json

@@ -97,7 +97,8 @@ def _matches(chunk: dict[str, Any], filters: dict[str, Any] | None) -> bool:
     for key, expected in filters.items():
         if expected is None:
             continue
-        actual = chunk.get(key)
+        # 检索服务契约的过滤字段是 doc_ids（复数），BM25 片段顶层仍是 doc_id。
+        actual = chunk.get("doc_id") if key == "doc_ids" else chunk.get(key)
         if key == "mime" and actual is None:
             continue
         if isinstance(expected, (list, tuple, set)):
@@ -169,6 +170,7 @@ def search_v2(
     filters: dict[str, Any] | None = None,
     mode: str = "hybrid",
     min_score: float = 0.0,
+    chunks_override: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     started = time.perf_counter()
     query = (query or "").strip()
@@ -192,7 +194,9 @@ def search_v2(
         }
 
     data = _data_dir(data_dir)
-    ingested = _load_ingested_chunks(data)
+    # 检索服务从 Chroma Server 的完整片段中重建词汇索引（容器内没有
+    # 第二阶段的 data/chunks 文件）；第二阶段的调用方不传该参数，行为不变。
+    ingested = list(chunks_override) if chunks_override is not None else _load_ingested_chunks(data)
     ingested = [chunk for chunk in ingested if _matches(chunk, filters)]
     doc_names = _doc_names(data)
     for chunk in ingested:
@@ -280,8 +284,8 @@ def search_v2(
             "hits": hits,
             "elapsed_ms": int((time.perf_counter() - started) * 1000),
             "mode": "hybrid" if selected == "hybrid" else selected,
-            "fallback": False,
-            "fallback_reason": "",
+            "fallback": bool(fallback_reason),
+            "fallback_reason": fallback_reason,
             "vector_count": vector_count,
             "bm25_count": len(lexical),
         }

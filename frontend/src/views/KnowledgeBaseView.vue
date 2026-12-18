@@ -3,11 +3,33 @@ import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import DocumentUpload from '../components/DocumentUpload.vue'
 import DocumentTable from '../components/DocumentTable.vue'
 import { documentApi } from '../api/services'
+import {
+  PERMISSIONS,
+  hasPermission
+} from '../auth/permissions'
 
 const docs = ref([])
 const loading = ref(false)
 const errorMsg = ref('')
 const busyIds = new Set()
+
+// ========== 知识库角色权限 ==========
+
+const canReadDocuments = computed(() =>
+  hasPermission(PERMISSIONS.KB_READ)
+)
+
+const canUploadDocuments = computed(() =>
+  hasPermission(PERMISSIONS.DOCUMENT_UPLOAD)
+)
+
+const canDeleteDocuments = computed(() =>
+  hasPermission(PERMISSIONS.DOCUMENT_DELETE)
+)
+
+const canReindexDocuments = computed(() =>
+  hasPermission(PERMISSIONS.DOCUMENT_REINDEX)
+)
 
 // 搜索、筛选与分页
 const keyword = ref('')
@@ -56,6 +78,17 @@ function toTableDoc(record) {
 }
 
 async function loadDocuments(silent = false) {
+  if (!mounted) return
+
+  if (!canReadDocuments.value) {
+    requestSeq++
+    docs.value = []
+    total.value = 0
+    loading.value = false
+    errorMsg.value = '当前角色没有知识库查看权限'
+    return
+  }
+
   const seq = ++requestSeq
 
   if (!silent) {
@@ -114,6 +147,13 @@ function handleUploadDone() {
 }
 
 async function handleDeleteDoc(id) {
+  if (!mounted) return
+
+  if (!canDeleteDocuments.value) {
+    errorMsg.value = '当前角色没有删除文档的权限'
+    return
+  }
+
   if (busyIds.has(id)) return
   busyIds.add(id)
 
@@ -129,6 +169,13 @@ async function handleDeleteDoc(id) {
 }
 
 async function handleReindexDoc(id) {
+  if (!mounted) return
+
+  if (!canReindexDocuments.value) {
+    errorMsg.value = '当前角色没有重新索引的权限'
+    return
+  }
+
   if (busyIds.has(id)) return
   busyIds.add(id)
 
@@ -186,13 +233,35 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 文件上传区域 -->
-      <section class="kb-upload-area">
-        <DocumentUpload @upload-done="handleUploadDone" />
+      <section
+        v-if="canReadDocuments && canUploadDocuments"
+        class="kb-upload-area"
+      >
+        <DocumentUpload
+          @upload-done="handleUploadDone"
+        />
       </section>
 
-      <!-- 新文档列表 -->
+      <!-- 只读用户权限提示 -->
+      <section
+        v-else-if="canReadDocuments"
+        class="kb-permission-notice"
+      >
+        <div class="permission-notice-title">
+          知识库只读模式
+        </div>
+
+        <p>
+          当前角色可以查看知识库文档，
+          但没有上传文档的权限。
+        </p>
+      </section>
       
-<section class="kb-doc-list">
+      <!-- 新文档列表 -->
+<section
+  v-if="canReadDocuments"
+  class="kb-doc-list"
+>
   <h3>文档列表</h3>
 
   <div class="kb-toolbar">
@@ -231,6 +300,8 @@ onBeforeUnmount(() => {
 
   <DocumentTable
     :docs="docs"
+    :can-delete="canDeleteDocuments"
+    :can-reindex="canReindexDocuments"
     @delete-doc="handleDeleteDoc"
     @reindex-doc="handleReindexDoc"
     @retry-doc="handleRetryDoc"
@@ -263,6 +334,16 @@ onBeforeUnmount(() => {
       下一页
     </button>
   </div>
+</section>
+<section
+  v-else
+  class="kb-permission-notice"
+>
+  <div class="permission-notice-title">
+    暂无访问权限
+  </div>
+
+  <p>当前角色没有知识库查看权限。</p>
 </section>
     </div>
   </div>
@@ -363,5 +444,27 @@ onBeforeUnmount(() => {
 .kb-pagination button:disabled {
   opacity: 0.45;
   cursor: not-allowed;
+}
+
+.kb-permission-notice {
+  padding: 18px 22px;
+  margin-bottom: 20px;
+  border: 1px solid #bfdbfe;
+  border-radius: 12px;
+  background: #eff6ff;
+  color: #1e40af;
+}
+
+.permission-notice-title {
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+
+.kb-permission-notice p {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.7;
 }
 </style>

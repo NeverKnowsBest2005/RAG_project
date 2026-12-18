@@ -1,0 +1,15 @@
+# rag-retrieval 构建上下文白名单思路：先全排除，再显式放行。
+# 只让 Python 代码、依赖清单和种子知识库进入 BuildKit 上下文。
+*
+!requirements-retrieval.txt
+!ingestion/
+!ingestion/**
+!retrieval/
+!retrieval/**
+!retrieval_service/
+!retrieval_service/**
+!knowledge_base/
+!knowledge_base/**
+**/__pycache__
+**/*.pyc
+**/.DS_Store

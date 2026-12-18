@@ -85,6 +85,7 @@ def ingest_document(
     progress: Progress | None = None,
     embedding_provider: EmbeddingProvider | None = None,
     vector_backend: str | None = None,
+    department: str = "public",
 ) -> IngestResult:
     """Run the complete ingestion pipeline; never leaves a ready document half-indexed."""
     target = Path(path)
@@ -148,6 +149,7 @@ def ingest_document(
                 "doc_id": doc_id,
                 "doc_name": doc_name,
                 "kb_id": kb_id,
+                "department": department,
                 "version": int(version),
                 "chunk_index": int(chunk["chunk_index"]),
                 "source_path": source,

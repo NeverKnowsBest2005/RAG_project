@@ -225,13 +225,16 @@ def test_preferences_crud(client, v2_env) -> None:
 
 
 def test_health_reports_subsystems(client, v2_env) -> None:
-    _upload(client)
+    created = _upload(client)
+    # 等后台入库跑完再结束用例：否则下一个用例切 APP_DATA_DIR 后，
+    # 仍在运行的入库任务可能把 chunk 写进新用例的目录，导致检索用例偶发无引用。
+    _wait_status(client, created.json()["doc_id"])
     body = client.get("/health").json()
     assert body["status"] == "ok"
     assert body["database"] == "ok"
     assert body["vector_store"] in {"chroma", "json", "unavailable"}
     assert body["mcp"] == "disabled"
-    assert body["min_client_version"] == "1.1"
+    assert body["min_client_version"] == "2.1"
     assert body["documents"]["total"] == 1
     assert body["documents"]["processing"] >= 0
 
@@ -266,7 +269,7 @@ def test_chat_v2_sse_and_message_persistence(client, v2_env) -> None:
     names = [event for event, _ in frames]
     data = dict(frames)
     assert names[0] == "start"
-    assert data["start"]["contract_version"] == "2.0"
+    assert data["start"]["contract_version"] == "3.0"
     assert data["start"]["session_id"] == session_id
     assert "memory" in names
     assert names[-1] == "done"

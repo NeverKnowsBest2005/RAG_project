@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+import socket
 import threading
 import time
 from pathlib import Path
@@ -16,22 +18,33 @@ from typing import Any
 
 _LOCK = threading.Lock()
 _DEFAULT_NAME = "mcp.jsonl"
+logger = logging.getLogger(__name__)
 
 
 def _audit_path() -> Path:
+    raw_dir = os.getenv("TOOL_AUDIT_DIR", "").strip()
+    if raw_dir:
+        return Path(raw_dir) / f"mcp-{time.strftime('%Y%m%d')}.jsonl"
+
     raw = os.getenv("TOOL_AUDIT_PATH", "").strip()
     if raw:
         path = Path(raw).expanduser()
         if not path.is_absolute():
             path = Path.cwd() / path
+        if os.getenv("TOOL_AUDIT_ROTATE", "").lower() in {"1", "true", "yes", "on"}:
+            return path.parent / f"mcp-{time.strftime('%Y%m%d')}.jsonl"
         return path
 
     try:
         from backend.app.config import get_upload_settings
 
-        return get_upload_settings().data_dir / "audit" / _DEFAULT_NAME
+        base = get_upload_settings().data_dir / "audit"
     except Exception:
-        return Path("data") / "audit" / _DEFAULT_NAME
+        base = Path("data") / "audit"
+
+    if os.getenv("TOOL_AUDIT_ROTATE", "").lower() in {"1", "true", "yes", "on"}:
+        return base / f"mcp-{time.strftime('%Y%m%d')}.jsonl"
+    return base / _DEFAULT_NAME
 
 
 def args_hash(args: Any) -> str:
@@ -60,6 +73,8 @@ def audit_tool_call(
         "ok": bool(ok),
         "latency_ms": int(latency_ms),
         "error_code": error_code,
+        "container": os.getenv("CONTAINER_NAME") or socket.gethostname(),
+        "pid": os.getpid(),
     }
     line = json.dumps(row, ensure_ascii=False, separators=(",", ":")) + "\n"
 
@@ -69,3 +84,13 @@ def audit_tool_call(
         with path.open("a", encoding="utf-8") as handle:
             handle.write(line)
             handle.flush()
+
+    logger.info(
+        "tool_audit tool=%s ok=%s latency_ms=%s trace_id=%s container=%s pid=%s",
+        row["tool"],
+        row["ok"],
+        row["latency_ms"],
+        row["trace_id"],
+        row["container"],
+        row["pid"],
+    )

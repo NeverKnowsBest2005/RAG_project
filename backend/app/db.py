@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import uuid
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Iterator
 
 from .config import get_upload_settings
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 8
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -19,6 +20,7 @@ CREATE TABLE IF NOT EXISTS schema_meta (
 CREATE TABLE IF NOT EXISTS documents (
     doc_id          TEXT PRIMARY KEY,
     kb_id           TEXT NOT NULL DEFAULT 'default',
+    department      TEXT NOT NULL DEFAULT 'public',
     doc_name        TEXT NOT NULL,
     mime            TEXT NOT NULL DEFAULT '',
     size_bytes      INTEGER NOT NULL,
@@ -113,11 +115,95 @@ CREATE TABLE IF NOT EXISTS memory_settings (
     inference_enabled  INTEGER NOT NULL DEFAULT 1,
     updated_at         TEXT NOT NULL
 );
+
+-- v3（S2-02）：认证与扩展能力所需的 4 张表。
+-- SQLite 侧保留同名表，保证 AUTH_MODE=ldap 可以在不启 MySQL 的情况下演示；
+-- MySQL 侧见 deploy/mysql/init/01_schema.sql，两份列定义保持一致。
+CREATE TABLE IF NOT EXISTS users (
+    user_id             TEXT PRIMARY KEY,
+    username            TEXT NOT NULL UNIQUE,
+    display_name        TEXT NOT NULL DEFAULT '',
+    role                TEXT NOT NULL DEFAULT 'employee',
+    department          TEXT NOT NULL DEFAULT 'public',
+    groups_json         TEXT,
+    totp_secret_enc     TEXT,
+    totp_enabled        INTEGER NOT NULL DEFAULT 0,
+    totp_last_step      INTEGER NOT NULL DEFAULT 0,
+    failed_attempts     INTEGER NOT NULL DEFAULT 0,
+    locked_until        TEXT,
+    recovery_codes_json TEXT,
+    created_at          TEXT NOT NULL,
+    updated_at          TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS auth_events (
+    event_id   TEXT PRIMARY KEY,
+    user_id    TEXT,
+    username   TEXT NOT NULL DEFAULT '',
+    event_type TEXT NOT NULL,
+    success    INTEGER NOT NULL DEFAULT 0,
+    ip         TEXT NOT NULL DEFAULT '',
+    user_agent TEXT NOT NULL DEFAULT '',
+    detail     TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_auth_events_user ON auth_events (username, created_at);
+CREATE INDEX IF NOT EXISTS idx_auth_events_type ON auth_events (event_type, created_at);
+
+CREATE TABLE IF NOT EXISTS skill_loads (
+    load_id       TEXT PRIMARY KEY,
+    session_id    TEXT NOT NULL DEFAULT '',
+    user_id       TEXT NOT NULL DEFAULT '',
+    skill_name    TEXT NOT NULL,
+    skill_version TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL DEFAULT 'loaded',
+    score         REAL NOT NULL DEFAULT 0,
+    tokens        INTEGER NOT NULL DEFAULT 0,
+    truncated     INTEGER NOT NULL DEFAULT 0,
+    source        TEXT NOT NULL DEFAULT '',
+    latency_ms    INTEGER NOT NULL DEFAULT 0,
+    detail_json   TEXT,
+    created_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_skill_loads_session ON skill_loads (session_id, created_at);
+
+CREATE TABLE IF NOT EXISTS npc_interactions (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    npc_id       TEXT NOT NULL,
+    session_id   TEXT NOT NULL DEFAULT '',
+    user_id      TEXT NOT NULL DEFAULT '',
+    question     TEXT,
+    answer       TEXT,
+    refs_json    TEXT,
+    resolved     INTEGER NOT NULL DEFAULT 0,
+    skill_used   TEXT,
+    ticket_no    TEXT,
+    satisfaction INTEGER,
+    created_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_npc_interactions ON npc_interactions (npc_id, created_at);
+
+CREATE TABLE IF NOT EXISTS npc_gaps (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    npc_id        TEXT NOT NULL,
+    session_id    TEXT NOT NULL DEFAULT '',
+    question      TEXT,
+    reason        TEXT NOT NULL DEFAULT '',
+    hit_count     INTEGER NOT NULL DEFAULT 0,
+    top_hits_json TEXT,
+    created_at    TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_npc_gaps_npc ON npc_gaps (npc_id, created_at);
 """
 
 
 def now_iso() -> str:
-    return datetime.now().astimezone().isoformat(timespec="seconds")
+    """统一 UTC 存储，避免 TOTP/锁定判断受服务器时区影响。"""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 @contextmanager
@@ -207,10 +293,113 @@ def _migrate_5(conn: sqlite3.Connection) -> None:
     )
 
 
+def _migrate_6(conn: sqlite3.Connection) -> None:
+    """v6：认证与扩展表（users/auth_events/skill_loads/npc_interactions）。
+
+    建表语句写在 ``_SCHEMA`` 里并用 ``IF NOT EXISTS`` 表达，``init_db`` 每次
+    都会执行一遍，所以旧库升级到 v6 不需要额外的 DDL。这里保留函数是为了
+    让版本链完整：``_MIGRATIONS`` 缺版本号会让循环静默跳过。
+    """
+
+
+def _migrate_7(conn: sqlite3.Connection) -> None:
+    """v7：文档部门可见性字段（契约 §7.4）。"""
+    columns = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(documents)").fetchall()
+    }
+    if "department" not in columns:
+        conn.execute(
+            "ALTER TABLE documents ADD COLUMN department TEXT NOT NULL DEFAULT 'public'"
+        )
+
+
+def _migrate_8(conn: sqlite3.Connection) -> None:
+    """v8：SKILL 加载明细列与 NPC 交互/缺口完整表（S4-01/05）。"""
+    columns = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(skill_loads)").fetchall()
+    }
+    added = False
+    for name, ddl in (
+        ("user_id", "TEXT NOT NULL DEFAULT ''"),
+        ("score", "REAL NOT NULL DEFAULT 0"),
+        ("tokens", "INTEGER NOT NULL DEFAULT 0"),
+        ("truncated", "INTEGER NOT NULL DEFAULT 0"),
+        ("source", "TEXT NOT NULL DEFAULT ''"),
+    ):
+        if name not in columns:
+            conn.execute(f"ALTER TABLE skill_loads ADD COLUMN {name} {ddl}")
+            added = True
+    if added:
+        rows = conn.execute(
+            "SELECT load_id, detail_json, status FROM skill_loads"
+        ).fetchall()
+        for row in rows:
+            try:
+                detail = json.loads(row["detail_json"] or "{}")
+            except (TypeError, ValueError):
+                detail = {}
+            if not isinstance(detail, dict):
+                detail = {}
+            conn.execute(
+                "UPDATE skill_loads SET user_id = ?, score = ?, tokens = ?, "
+                "truncated = ?, source = ? WHERE load_id = ?",
+                (
+                    str(detail.get("user_id") or ""),
+                    float(detail.get("score") or 0.0),
+                    int(detail.get("tokens") or 0),
+                    1 if (detail.get("truncated") or row["status"] == "truncated") else 0,
+                    str(detail.get("source") or ""),
+                    row["load_id"],
+                ),
+            )
+
+    npc_columns = {
+        str(row["name"])
+        for row in conn.execute("PRAGMA table_info(npc_interactions)").fetchall()
+    }
+    if npc_columns and "id" not in npc_columns:
+        conn.execute("ALTER TABLE npc_interactions RENAME TO _npc_interactions_legacy")
+        conn.execute("DROP INDEX IF EXISTS idx_npc_interactions")
+        conn.execute(
+            """
+            CREATE TABLE npc_interactions (
+                id           INTEGER PRIMARY KEY AUTOINCREMENT,
+                npc_id       TEXT NOT NULL,
+                session_id   TEXT NOT NULL DEFAULT '',
+                user_id      TEXT NOT NULL DEFAULT '',
+                question     TEXT,
+                answer       TEXT,
+                refs_json    TEXT,
+                resolved     INTEGER NOT NULL DEFAULT 0,
+                skill_used   TEXT,
+                ticket_no    TEXT,
+                satisfaction INTEGER,
+                created_at   TEXT NOT NULL
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO npc_interactions "
+            "(npc_id, session_id, question, answer, refs_json, created_at) "
+            "SELECT npc_id, session_id, question, answer, refs_json, created_at "
+            "FROM _npc_interactions_legacy"
+        )
+        conn.execute("DROP TABLE _npc_interactions_legacy")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_npc_interactions "
+            "ON npc_interactions (npc_id, created_at)"
+        )
+
+
 _MIGRATIONS: dict[int, Callable[[sqlite3.Connection], None]] = {
     3: _migrate_3,
     4: _migrate_4,
     5: _migrate_5,
+    6: _migrate_6,
+    7: _migrate_7,
+    8: _migrate_8,
 }
 
 
@@ -275,12 +464,15 @@ def get_latest_job(doc_id: str) -> dict[str, Any] | None:
 def create_document_with_job(
     document: dict[str, Any], job: dict[str, Any], file_path: str
 ) -> None:
+    document = {**document, "department": document.get("department") or "public"}
     with connect() as conn:
         conn.execute(
-            "INSERT INTO documents (doc_id, kb_id, doc_name, mime, size_bytes, sha256, version, "
-            "status, chunk_count, embedding_model, error_code, error_message, created_at, updated_at) "
-            "VALUES (:doc_id, :kb_id, :doc_name, :mime, :size_bytes, :sha256, :version, :status, "
-            ":chunk_count, :embedding_model, :error_code, :error_message, :created_at, :updated_at)",
+            "INSERT INTO documents (doc_id, kb_id, department, doc_name, mime, size_bytes, "
+            "sha256, version, status, chunk_count, embedding_model, error_code, error_message, "
+            "created_at, updated_at) "
+            "VALUES (:doc_id, :kb_id, :department, :doc_name, :mime, :size_bytes, :sha256, "
+            ":version, :status, :chunk_count, :embedding_model, :error_code, :error_message, "
+            ":created_at, :updated_at)",
             document,
         )
         conn.execute(
@@ -304,6 +496,8 @@ def list_documents(
     kb_id: str | None = None,
     status: str | None = None,
     q: str | None = None,
+    department: str | None = None,
+    departments: list[str] | tuple[str, ...] | None = None,
     limit: int = 50,
     offset: int = 0,
 ) -> tuple[list[dict[str, Any]], int]:
@@ -320,6 +514,17 @@ def list_documents(
     if kb_id:
         where.append("kb_id = ?")
         params.append(kb_id)
+    if department:
+        where.append("department = ?")
+        params.append(department)
+    if departments is not None:
+        visible = list(dict.fromkeys(departments))
+        if visible:
+            placeholders = ", ".join("?" for _ in visible)
+            where.append(f"department IN ({placeholders})")
+            params.extend(visible)
+        else:
+            where.append("1 = 0")
     if q:
         where.append("(doc_name LIKE ? OR doc_id LIKE ?)")
         params.extend([f"%{q}%", f"%{q}%"])
@@ -350,6 +555,7 @@ def soft_delete_document(doc_id: str) -> dict[str, Any] | None:
 
 _DOCUMENT_FIELDS = {
     "kb_id",
+    "department",
     "doc_name",
     "mime",
     "size_bytes",
@@ -741,6 +947,17 @@ def delete_preference(user_id: str, key: str) -> bool:
     return cur.rowcount > 0
 
 
+def count_locked_users() -> int:
+    """当前处于锁定状态的用户数（/health v3。auth.locked_users）。"""
+    stamp = now_iso()
+    with connect() as conn:
+        row = conn.execute(
+            "SELECT COUNT(*) FROM users WHERE locked_until IS NOT NULL AND locked_until > ?",
+            (stamp,),
+        ).fetchone()
+    return int(row[0]) if row else 0
+
+
 def document_counts() -> dict[str, int]:
     counts = {"total": 0, "ready": 0, "processing": 0, "failed": 0}
     with connect() as conn:
@@ -756,3 +973,156 @@ def document_counts() -> dict[str, int]:
         else:
             counts["processing"] += int(count)
     return counts
+
+
+def record_skill_load(
+    *,
+    session_id: str,
+    skill_name: str,
+    score: float = 0.0,
+    tokens: int = 0,
+    truncated: bool = False,
+    source: str = "",
+    user_id: str = "",
+    latency_ms: int = 0,
+) -> dict[str, Any]:
+    """记录一次 SKILL 加载，供验收和后续分析使用。"""
+    load_id = "skl-" + uuid.uuid4().hex[:12]
+    stamp = now_iso()
+    detail = json.dumps(
+        {
+            "score": round(float(score), 4),
+            "tokens": int(tokens),
+            "truncated": bool(truncated),
+            "source": source,
+            "user_id": user_id,
+        },
+        ensure_ascii=False,
+    )
+    status = "truncated" if truncated else "loaded"
+    with connect() as conn:
+        conn.execute(
+            "INSERT INTO skill_loads "
+            "(load_id, session_id, user_id, skill_name, skill_version, status, score, "
+            "tokens, truncated, source, latency_ms, detail_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                load_id,
+                session_id,
+                user_id,
+                skill_name,
+                "1.0",
+                status,
+                round(float(score), 4),
+                int(tokens),
+                1 if truncated else 0,
+                source,
+                int(latency_ms),
+                detail,
+                stamp,
+            ),
+        )
+    return {
+        "load_id": load_id,
+        "session_id": session_id,
+        "user_id": user_id,
+        "skill_name": skill_name,
+        "status": status,
+        "score": round(float(score), 4),
+        "tokens": int(tokens),
+        "truncated": bool(truncated),
+        "source": source,
+        "created_at": stamp,
+    }
+
+
+def record_npc_interaction(
+    *,
+    npc_id: str,
+    session_id: str,
+    user_id: str,
+    question: str,
+    answer: str,
+    refs: list[dict[str, Any]] | None = None,
+    resolved: bool = False,
+    skill_used: str | None = None,
+    ticket_no: str | None = None,
+    satisfaction: int | None = None,
+) -> int:
+    stamp = now_iso()
+    with connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO npc_interactions "
+            "(npc_id, session_id, user_id, question, answer, refs_json, resolved, "
+            "skill_used, ticket_no, satisfaction, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                npc_id,
+                session_id,
+                user_id,
+                question,
+                answer,
+                json.dumps(refs or [], ensure_ascii=False),
+                1 if resolved else 0,
+                skill_used,
+                ticket_no,
+                satisfaction,
+                stamp,
+            ),
+        )
+        return int(cur.lastrowid or 0)
+
+
+def record_npc_gap(
+    *,
+    npc_id: str,
+    session_id: str,
+    question: str,
+    reason: str,
+    hit_count: int = 0,
+    top_hits: list[dict[str, Any]] | None = None,
+) -> int:
+    stamp = now_iso()
+    with connect() as conn:
+        cur = conn.execute(
+            "INSERT INTO npc_gaps "
+            "(npc_id, session_id, question, reason, hit_count, top_hits_json, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                npc_id,
+                session_id,
+                question,
+                reason,
+                int(hit_count),
+                json.dumps(top_hits or [], ensure_ascii=False),
+                stamp,
+            ),
+        )
+        return int(cur.lastrowid or 0)
+
+
+def list_skill_loads(limit: int = 20) -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM skill_loads ORDER BY created_at DESC, rowid DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def list_npc_interactions(limit: int = 20) -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM npc_interactions ORDER BY id DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    return [dict(row) for row in rows]
+
+
+def list_npc_gaps(limit: int = 20) -> list[dict[str, Any]]:
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT * FROM npc_gaps ORDER BY id DESC LIMIT ?",
+            (max(1, int(limit)),),
+        ).fetchall()
+    return [dict(row) for row in rows]

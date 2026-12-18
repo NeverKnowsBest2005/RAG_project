@@ -125,7 +125,7 @@ def ensure_tools_loaded() -> None:
     if _LOADED:
         return
     _LOADED = True
-    for module in ("tools.kb_tool", "tools.ticket_tools"):
+    for module in ("tools.kb_tool", "tools.ticket_tools", "tools.skill_tools"):
         try:
             importlib.import_module(module)
         except Exception:  # pragma: no cover - 导入失败应显式暴露，但不能让 getter 崩

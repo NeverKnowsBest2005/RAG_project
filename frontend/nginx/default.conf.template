@@ -1,0 +1,58 @@
+
+server {
+    listen 80;
+    server_name localhost;
+
+    # Vue 前端静态文件目录
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # 文档上传大小限制
+    client_max_body_size 100m;
+
+    # 运行时配置文件
+    location = /config.js {
+        alias /tmp/runtime-config/config.js;
+
+        default_type application/javascript;
+
+        add_header Cache-Control "no-store, no-cache, must-revalidate" always;
+        add_header Pragma "no-cache" always;
+        expires off;
+    }
+
+    # SPA 单页面应用路由支持
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # 后端 API 反向代理
+    location /api/ {
+        proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT};
+
+        proxy_http_version 1.1;
+
+        # 转发原始请求信息
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header Connection "";
+
+        # SSE 流式响应支持
+        proxy_buffering off;
+        proxy_cache off;
+        gzip off;
+
+        # 避免长时间 AI 问答被提前中断
+        proxy_connect_timeout 10s;
+        proxy_read_timeout 300s;
+        proxy_send_timeout 300s;
+    }
+
+    # 后端健康检查接口
+    location = /health {
+        proxy_pass http://${BACKEND_HOST}:${BACKEND_PORT}/health;
+        proxy_http_version 1.1;
+    }
+}

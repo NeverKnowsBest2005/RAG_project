@@ -1,0 +1,12 @@
+检索服务：ok chroma=1.5.9 embedding=hash-256
+[reset] 已删除 8 个文档的向量
+  OK  HR-001       01-员工手册-2024版.md                   chunks=56  66ms
+  OK  FIN-003      02-差旅费用报销规定.md                     chunks=24  64ms
+  OK  FIN-001      03-授权与审批权限表.md                     chunks=17  65ms
+  OK  HR-002       04-考勤管理制度.md                       chunks=81  117ms
+  OK  HR-FAQ       05-常见问题FAQ.md                      chunks=37  74ms
+  OK  PUR-001      07-采购与付款流程.md                      chunks=32  83ms
+  OK  SEC-001      08-信息安全与数据外发规范.md                  chunks=40  91ms
+
+汇总：文档 7/7，向量 287，collection=kb-hash-256，耗时 2170ms
+证据已写入 docs/member3/reindex_evidence.json

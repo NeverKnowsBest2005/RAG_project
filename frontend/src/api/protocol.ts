@@ -1,6 +1,13 @@
 // src/api/protocol.ts
 // RAG streaming protocol v2 (compatible with existing v1 handlers).
-import { API_BASE, DEMO_USER_ID } from './client'
+import { API_BASE } from './client'
+import { requestAuth } from '../auth/requestAuth'
+import { authGuard } from '../auth/authGuard'
+import { authSessionStore } from '../auth/session'
+import {
+  PERMISSIONS,
+  requirePermission
+} from '../auth/permissions'
 
 export interface Citation {
   ref_id: number
@@ -26,7 +33,29 @@ export interface MemoryEvent {
   applied_preferences?: string[]
 }
 
+export interface SkillEvent {
+  type: 'skill'
+  name: string
+  title: string
+  score: number
+  tokens: number
+  truncated: boolean
+  source: string
+}
+
+export interface NpcEvent {
+  type: 'npc'
+  npc_id: string
+  npc_name: string
+  writeback_id: number | null
+  resolved: boolean
+  ticket_no: string | null
+  latency_ms: number
+}
+
 export type StreamEvent =
+  | SkillEvent
+  | NpcEvent
   | { type: 'start'; message_id: string; session_id: string; contract_version?: string }
   | { type: 'memory' } & MemoryEvent
   | { type: 'token'; delta: string }
@@ -38,11 +67,29 @@ export type StreamEvent =
       ok: boolean
       hit_count?: number
       latency_ms?: number
+      cached?: boolean
+      trace_id?: string
+      error?: {
+        code?: string
+        message?: string
+      }
+      data?: unknown
     }
   | { type: 'citation'; refs: Citation[] }
   | { type: 'error'; code: string; message: string; fatal: boolean }
-  | { type: 'done'; finish_reason: string; session_id?: string; message_id?: string;
-      usage?: { prompt_tokens?: number; completion_tokens?: number } }
+  | {
+      type: 'done'
+      finish_reason: string
+      session_id?: string
+      message_id?: string
+      usage?: {
+        prompt_tokens?: number
+        completion_tokens?: number
+      }
+      skill_used?: string | null
+      npc_id?: string | null
+      tokens_saved?: number
+    }
 
 export interface StreamHandlers {
   onStart?: (e: Extract<StreamEvent, { type: 'start' }>) => void
@@ -54,6 +101,8 @@ export interface StreamHandlers {
   // The third argument is optional for backward compatibility.
   onError?: (code: string, message: string, fatal?: boolean) => void
   onDone?: (finishReason: string, event?: Extract<StreamEvent, { type: 'done' }>) => void
+  onSkill?: (event: SkillEvent) => void
+  onNpc?: (event: NpcEvent) => void
 }
 
 export interface ChatOptions {
@@ -61,6 +110,8 @@ export interface ChatOptions {
   userId?: string
   signal?: AbortSignal
   topK?: number
+  npcId?: string
+  skillAuto?: boolean
 }
 
 // Supports CRLF and multi-line SSE data; unknown events are ignored.
@@ -83,6 +134,8 @@ function parseFrame(frame: string): StreamEvent | null {
   if (!data || typeof data !== 'object' || Array.isArray(data)) return null
 
   switch (name) {
+    case 'skill':
+    case 'npc':
     case 'start':
     case 'memory':
     case 'token':
@@ -102,6 +155,7 @@ export function streamChat(
   handlers: StreamHandlers,
   opts: ChatOptions = {},
 ): () => void {
+  requirePermission(PERMISSIONS.CHAT_USE)
   const controller = new AbortController()
   const relayAbort = () => controller.abort()
   if (opts.signal?.aborted) controller.abort()
@@ -111,22 +165,44 @@ export function streamChat(
     let sawDone = false
     let sawFatal = false
     try {
+      authGuard.checkSession()
+      const requestSession =
+        authSessionStore.session.value
+      const identity = requestAuth.getIdentity()
+      const headers = new Headers({
+        'Content-Type': 'application/json',
+        'Accept': 'text/event-stream',
+        'X-User-Id': identity.userId
+      })
+      if (identity.accessToken) {
+        headers.set(
+          'Authorization',
+          `Bearer ${identity.accessToken}`
+        )
+      }
       const response = await fetch(`${API_BASE}/api/chat`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          Accept: 'text/event-stream',
-          'X-User-Id': opts.userId || DEMO_USER_ID,
-        },
+        headers,
         body: JSON.stringify({
           question,
-          user_id: opts.userId || DEMO_USER_ID,
+          user_id: identity.userId,
           ...(opts.sessionId ? { session_id: opts.sessionId } : {}),
           ...(opts.topK !== undefined ? { top_k: opts.topK } : {}),
+          ...(opts.npcId
+            ? { npc_id: opts.npcId }
+            : {}),
+          ...(opts.skillAuto !== undefined
+            ? { skill_auto: opts.skillAuto }
+            : {}),
           stream: true,
         }),
         signal: controller.signal,
       })
+
+      authGuard.handleHttpStatus(
+        response.status,
+        requestSession
+      )
 
       if (!response.ok) {
         const body = await response.json().catch(() => ({}))
@@ -170,13 +246,21 @@ export function streamChat(
             stopped = true
             handlers.onDone?.(event.finish_reason, event)
             break
+case 'skill':
+  handlers.onSkill?.(event)
+  break
+
+case 'npc':
+  handlers.onNpc?.(event)
+  break            
         }
       }
 
       while (!stopped) {
         const { done, value } = await reader.read()
         if (done) break
-        buffer += decoder.decode(value, { stream: true }).replace(/\r\n/g, '\n')
+        buffer += decoder.decode(value, { stream: true })
+        buffer = buffer.replace(/\r\n/g, '\n')
         let sep = buffer.indexOf('\n\n')
         while (sep >= 0 && !stopped) {
           dispatch(buffer.slice(0, sep))

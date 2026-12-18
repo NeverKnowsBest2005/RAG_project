@@ -1,0 +1,15 @@
+# v3 平台层新增依赖（S2-02/04/06/07）
+# 与 backend/requirements.txt 一起安装：
+#   pip install -r backend/requirements.txt -r backend/requirements-platform.txt
+# 单独拆文件的原因：v2.0 的 requirements.txt 已被其他成员引用，
+# 在它里面加 7 个包会让“只想跑旧测试”的人多装一堆东西。
+
+pymysql>=1.1,<2          # MySQL 驱动（纯 Python，无编译依赖）
+openai>=1.30             # agent/_env.py 顶层 import；mock 模式（agent_mock_llm）也要
+ldap3>=2.9,<3            # LDAP 客户端（纯 Python，不需要 libldap）
+pyotp>=2.9,<3            # TOTP
+PyJWT>=2.8,<3            # JWT HS256
+cryptography>=42         # Fernet 加密 TOTP secret
+boto3>=1.34,<2           # S3/MinIO
+qrcode>=7.4,<9           # otpauth URI → PNG
+pillow>=10               # qrcode 的 PNG 后端

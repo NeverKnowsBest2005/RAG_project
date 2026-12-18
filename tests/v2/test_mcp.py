@@ -33,7 +33,7 @@ class MCPTests(ToolTestBase):
             names = [item["name"] for item in client.list_tools()]
             self.assertEqual(
                 names,
-                ["kb_get_document", "kb_search", "ticket_create", "ticket_query"],
+                ["kb_get_document", "kb_search", "skill_list", "skill_load", "ticket_create", "ticket_query"],
             )
             search = client.call_tool("kb_search", {"query": "年假", "top_k": 1})
             self.assertTrue(search["ok"], search)
@@ -133,7 +133,7 @@ class MCPTests(ToolTestBase):
             names = [item["function"]["name"] for item in provider.schemas()]
             self.assertEqual(
                 names,
-                ["kb_get_document", "kb_search", "ticket_create", "ticket_query"],
+                ["kb_get_document", "kb_search", "skill_list", "skill_load", "ticket_create", "ticket_query"],
             )
         finally:
             client.close()

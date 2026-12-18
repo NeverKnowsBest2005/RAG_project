@@ -1,0 +1,81 @@
+# ============================================================
+# LDAP 种子目录（S2-06）
+#
+# 与 deploy/mysql/init/02_seed.sql 的三个用户一一对应：
+#   zhangsan / Passw0rd!  → employee（cn=rag-users）
+#   lisi     / Passw0rd!  → editor  （cn=rag-editor）
+#   wangwu   / Passw0rd!  → admin   （cn=rag-admins）
+#
+# 角色映射采用契约 §7.3 的 admin / kb_admin / editor / employee 口径：
+#   cn=rag-admins    → admin
+#   cn=rag-kb-admin  → kb_admin
+#   cn=rag-editor    → editor
+# 其余已认证用户回落 employee。wangwu 同时属于 rag-admins 与
+# rag-kb-admin，按“admin 优先”规则仍解析为 admin；kb_admin 组用于
+# 演示/测试该角色映射本身。
+#
+# 用法（容器起来后导入）：
+#   docker exec -i rag-ldap ldapadd -x -H ldap://localhost:389 \
+#     -D "cn=admin,dc=example,dc=com" -w admin < deploy/ldap/seed.ldif
+#
+# 用 groupOfNames + member 表达归属，而不是 memberOf：
+# memberOf 是 overlay 生成的操作属性，教学镜像默认没开；
+# auth/ldap_client.py 在 memberOf 缺失时会反查 member，两条路都通。
+# ============================================================
+
+dn: ou=people,dc=example,dc=com
+objectClass: organizationalUnit
+ou: people
+
+dn: ou=groups,dc=example,dc=com
+objectClass: organizationalUnit
+ou: groups
+
+dn: uid=zhangsan,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: zhangsan
+cn: Zhang San
+sn: Zhang
+displayName: 张三
+departmentNumber: hr
+userPassword: Passw0rd!
+
+dn: uid=lisi,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: lisi
+cn: Li Si
+sn: Li
+displayName: 李四
+departmentNumber: hr
+userPassword: Passw0rd!
+
+dn: uid=wangwu,ou=people,dc=example,dc=com
+objectClass: inetOrgPerson
+uid: wangwu
+cn: Wang Wu
+sn: Wang
+displayName: 王五
+departmentNumber: it
+userPassword: Passw0rd!
+
+dn: cn=rag-admins,ou=groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: rag-admins
+member: uid=wangwu,ou=people,dc=example,dc=com
+
+dn: cn=rag-kb-admin,ou=groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: rag-kb-admin
+member: uid=wangwu,ou=people,dc=example,dc=com
+
+dn: cn=rag-editor,ou=groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: rag-editor
+member: uid=lisi,ou=people,dc=example,dc=com
+
+dn: cn=rag-users,ou=groups,dc=example,dc=com
+objectClass: groupOfNames
+cn: rag-users
+member: uid=zhangsan,ou=people,dc=example,dc=com
+member: uid=lisi,ou=people,dc=example,dc=com
+member: uid=wangwu,ou=people,dc=example,dc=com

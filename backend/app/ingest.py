@@ -49,6 +49,7 @@ def ingest_document(
             data_dir=settings.data_dir,
             kb_id=str(document.get("kb_id") or "default"),
             mime=str(document.get("mime") or ""),
+            department=str(document.get("department") or "public"),
             progress=report,
         )
     except IngestionError as exc:

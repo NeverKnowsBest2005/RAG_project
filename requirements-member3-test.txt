@@ -1,0 +1,10 @@
+# 成员三本地验收/测试环境（不是 Docker 镜像依赖；镜像只装 requirements-retrieval.txt）
+# backend/.venv 在部分基线上缺 openai（agent/_env.py 需要），pytest-asyncio 已在
+# backend/requirements.txt 中；这里给出一份可复现的本地补齐清单：
+-r requirements-test.txt
+-r backend/requirements.txt
+-r ingestion/requirements.txt
+# 本地 PersistentClient + member4 向量测试/评测需要完整 chromadb 包
+chromadb==1.5.9
+# Agent 真实/Mock 测试的 OpenAI SDK（基线 requirements 可能未列出）
+openai>=1.0,<4.0

@@ -3,6 +3,9 @@ import { computed } from 'vue'
 import SourcePanel from './SourcePanel.vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
+import AgentExecution from './AgentExecution.vue'
+import NpcWriteback from './NpcWriteback.vue'
+import { runtimeConfig } from '../config/runtime'
 
 marked.setOptions({
   gfm: true,
@@ -24,6 +27,25 @@ const isUser = computed(() => props.message.role === 'user')
 const isLoading = computed(() => props.message.role === 'bot' && props.message.status === 'loading')
 const isError = computed(() => props.message.role === 'bot' && props.message.status === 'error')
 const showSources = computed(() => props.message.role === 'bot' && props.message.sources && props.message.sources.length > 0)
+const enableNpc = runtimeConfig.ENABLE_NPC
+const enableSkill = runtimeConfig.ENABLE_SKILL
+
+const writebacks = computed(() =>
+  Object.entries(
+    props.message.agentWritebacks || {}
+  )
+)
+
+const showAgentExecution = computed(() =>
+  (
+    enableSkill &&
+    (props.message.agentSkills || []).length > 0
+  ) ||
+  (
+    (enableNpc || enableSkill) &&
+    (props.message.agentTools || []).length > 0
+  )
+)
 
 const onRetry = () => emit('retry', props.message)
 
@@ -150,6 +172,17 @@ function handleCitationClick(event) {
 
         <!-- 机器人消息 -->
         <template v-else>
+
+<div
+  v-if="enableNpc && message.npcResult"
+  class="npc-identity"
+>
+  <strong>{{ message.npcResult.npcName }}</strong>
+
+  <span v-if="message.npcDepartment">
+    · {{ message.npcDepartment }}
+  </span>
+</div>
         
 <div
   v-if="message.memory?.compressed"
@@ -170,12 +203,20 @@ function handleCitationClick(event) {
 </div>
 
 <div
-  v-if="message.toolStatus"
+  v-if="message.toolStatus && !showAgentExecution"
   class="tool-notice"
   role="status"
 >
   {{ message.toolStatus }}
 </div>
+
+<AgentExecution
+  v-if="showAgentExecution"
+  :skills="message.agentSkills || []"
+  :tools="message.agentTools || []"
+  :show-skills="enableSkill"
+  :show-tools="enableNpc || enableSkill"
+/>
           <!-- 加载中（尚无文本）-->
           <div v-if="isLoading && !message.content" class="loading-dots">
             <span></span><span></span><span></span>
@@ -198,6 +239,77 @@ function handleCitationClick(event) {
             ⚠ {{ warning }}
           </div>
 
+<div
+  v-if="enableNpc && message.npcResult"
+  class="npc-result-card"
+>
+  <strong>NPC 答疑结果</strong>
+
+  <div
+    :class="
+      message.npcResult.writebackConfirmed
+        ? 'npc-success'
+        : 'npc-pending'
+    "
+  >
+    {{
+      message.npcResult.writebackConfirmed
+        ? '✓ 已回写'
+        : '回写结果未确认'
+    }}
+  </div>
+
+  <div
+    v-if="message.npcResult.writebackConfirmed"
+  >
+    回写记录：
+    #{{ message.npcResult.writebackId }}
+  </div>
+
+  <div>
+    {{
+      message.npcResult.resolved
+        ? '问题已解决'
+        : '问题尚未解决'
+    }}
+  </div>
+
+  <div v-if="message.npcResult.ticketNo">
+    已转工单：
+    {{ message.npcResult.ticketNo }}
+  </div>
+</div>
+
+<div
+  v-else-if="
+    enableNpc &&
+    message.npcRequested &&
+    message.status === 'done'
+  "
+  class="npc-result-card npc-pending"
+>
+  本轮未收到 NPC 回写确认事件。
+</div>
+
+<div
+  v-if="
+    enableSkill &&
+    message.agentSummary?.tokensSaved > 0
+  "
+  class="memory-notice"
+>
+  后端报告节省
+  {{ message.agentSummary.tokensSaved }}
+  tokens
+</div>
+
+<template v-if="enableNpc">
+  <NpcWriteback
+    v-for="[callId, result] in writebacks"
+    :key="callId"
+    :result="result"
+  />
+</template>
 
           <!-- 错误状态 -->
           <div v-if="isError" class="error-box">
@@ -253,6 +365,7 @@ function handleCitationClick(event) {
   flex-direction: column;
   gap: var(--space-1);
   max-width: 78%;
+  min-width: 0;
 }
 .is-user .bubble-content {
   align-items: flex-end;
@@ -415,4 +528,31 @@ function handleCitationClick(event) {
   text-decoration: underline;
 }
 
+.npc-identity {
+  font-size: 13px;
+  color: #2563eb;
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.npc-result-card {
+  margin-top: 12px;
+  padding: 12px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  font-size: 13px;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+}
+
+.npc-success {
+  color: #15803d;
+  font-weight: 600;
+}
+
+.npc-pending {
+  color: #a16207;
+}
 </style>

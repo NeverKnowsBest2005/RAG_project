@@ -9,22 +9,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, Query, UploadFile
-from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi import APIRouter, Depends, File, Form, Query, UploadFile
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 
-from ..config import REPO_ROOT, get_upload_settings
-from ..db import (
-    create_document_with_job,
-    create_job,
-    find_by_sha,
-    get_document,
-    get_latest_job,
-    init_db,
-    list_documents,
-    now_iso,
-    soft_delete_document,
-    update_document,
-)
+from .. import db_factory as db
+from ..auth.deps import AuthUser, current_user, require_role
+from ..auth.errors import AUTH_FORBIDDEN, AuthError
+from ..config import get_upload_settings
+from ..object_store import StorageError, get_storage, original_key
 from ..errors import error_body
 from ..filetypes import (
     MIME_BY_SUFFIX,
@@ -35,7 +27,11 @@ from ..filetypes import (
 )
 from ..jobs import enqueue_job
 
-router = APIRouter(prefix="/api/documents", tags=["documents"])
+router = APIRouter(
+    prefix="/api/documents",
+    tags=["documents"],
+    dependencies=[Depends(current_user)],
+)
 
 READ_CHUNK = 1024 * 1024
 _ILLEGAL = re.compile(r'[<>:"|?*\x00-\x1f]')
@@ -66,6 +62,7 @@ def _payload(
     return {
         "doc_id": document["doc_id"],
         "kb_id": document["kb_id"],
+        "department": document.get("department") or "public",
         "doc_name": document["doc_name"],
         "mime": document["mime"],
         "size_bytes": document["size_bytes"],
@@ -94,29 +91,29 @@ def _payload(
 
 
 def _remove_doc_dir(doc_id: str) -> None:
-    directory = get_upload_settings().upload_dir / doc_id
-    if not directory.exists():
-        return
-    for path in directory.glob("*"):
-        try:
-            if path.is_file():
-                path.unlink()
-        except OSError:
-            pass
     try:
-        directory.rmdir()
-    except OSError:
+        get_storage().delete_prefix(doc_id)
+    except StorageError:  # 清理失败不能掩盖原始异常
         pass
 
 
-@router.post("", status_code=202)
+@router.post(
+    "",
+    status_code=202,
+    dependencies=[Depends(require_role("editor", "kb_admin"))],
+)
 async def upload_document(
     file: UploadFile = File(...),
     kb_id: str = Query("default", max_length=64),
+    department: str | None = Form(None, max_length=32),
+    user: AuthUser = Depends(current_user),
 ) -> JSONResponse:
+    department = (department or "").strip() or (user.department or "public")
+    if user.role not in ("admin", "kb_admin") and department != user.department:
+        raise AuthError(403, AUTH_FORBIDDEN, "只能上传到本部门")
     settings = get_upload_settings()
     settings.upload_dir.mkdir(parents=True, exist_ok=True)
-    init_db()
+    db.init_db()
 
     try:
         doc_name = _safe_name(file.filename)
@@ -163,9 +160,9 @@ async def upload_document(
             )
 
         sha256 = digest.hexdigest()
-        existing = find_by_sha(kb_id, sha256)
+        existing = db.find_by_sha(kb_id, sha256)
         if existing is not None:
-            job = get_latest_job(existing["doc_id"])
+            job = db.get_latest_job(existing["doc_id"])
             return JSONResponse(
                 status_code=200,
                 content=_payload(existing, job, dedupe=True),
@@ -173,15 +170,18 @@ async def upload_document(
 
         doc_id = f"doc_{uuid.uuid4().hex[:10].upper()}"
         job_id = f"job_{uuid.uuid4().hex[:10].upper()}"
-        target_dir = settings.upload_dir / doc_id
-        target_dir.mkdir(parents=True, exist_ok=True)
-        target = target_dir / f"original{suffix}"
-        os.replace(tmp_name, target)
+        object_key = f"{doc_id}/original{suffix}"
+        # 先落对象存储再写元数据：元数据一旦可见，原文就必须可取。
+        try:
+            get_storage().put_file(object_key, Path(tmp_name))
+        except StorageError as exc:
+            return _error(503, exc.code, exc.message)
 
-        stamp = now_iso()
+        stamp = db.now_iso()
         document = {
             "doc_id": doc_id,
             "kb_id": kb_id,
+            "department": department,
             "doc_name": doc_name,
             "mime": detected,
             "size_bytes": total,
@@ -207,22 +207,21 @@ async def upload_document(
             "created_at": stamp,
             "updated_at": stamp,
         }
-        try:
-            file_path = target.resolve().relative_to(REPO_ROOT).as_posix()
-        except ValueError:
-            file_path = str(target)
+        # 逻辑路径而不是绝对路径：换 S3 后端后本机路径没有意义，
+        # 迁移脚本按同一份 key 布局搬运即可。
+        file_path = f"uploads/{object_key}"
 
         try:
-            create_document_with_job(document, job, file_path)
+            db.create_document_with_job(document, job, file_path)
         except Exception as exc:
             # 并发上传同一文件时，唯一索引会让其中一个事务失败；
             # 此时把已落盘的文件清掉，回退成“去重命中”。
             _remove_doc_dir(doc_id)
-            existing = find_by_sha(kb_id, sha256)
+            existing = db.find_by_sha(kb_id, sha256)
             if existing is not None:
                 return JSONResponse(
                     status_code=200,
-                    content=_payload(existing, get_latest_job(existing["doc_id"]), dedupe=True),
+                    content=_payload(existing, db.get_latest_job(existing["doc_id"]), dedupe=True),
                 )
             raise exc
 
@@ -241,16 +240,30 @@ async def upload_document(
             pass
 
 
-def _doc_or_404(doc_id: str) -> dict[str, Any] | JSONResponse:
-    init_db()
-    document = get_document(doc_id)
-    if document is None or document["deleted_at"]:
+def _can_see(user: AuthUser, document: dict[str, Any]) -> bool:
+    if user.role in ("admin", "kb_admin"):
+        return True
+    return (document.get("department") or "public") in {
+        user.department or "public",
+        "public",
+    }
+
+
+def _doc_or_404(doc_id: str, user: AuthUser) -> dict[str, Any] | JSONResponse:
+    db.init_db()
+    document = db.get_document(doc_id)
+    if (
+        document is None
+        or document["deleted_at"]
+        or not _can_see(user, document)
+    ):
+        # 跨部门一律 404，避免通过 403 枚举 doc_id（契约 §7.4）。
         return _error(404, "DOC_NOT_FOUND", "文档不存在或已删除")
     return document
 
 
 def _list_item(document: dict[str, Any]) -> dict[str, Any]:
-    return _payload(document, get_latest_job(document["doc_id"]))
+    return _payload(document, db.get_latest_job(document["doc_id"]))
 
 
 @router.get("")
@@ -258,11 +271,25 @@ async def list_documents_api(
     kb_id: str | None = Query(None, max_length=64),
     status: str | None = Query(None, max_length=16),
     q: str | None = Query(None, max_length=100),
+    department: str | None = Query(None, max_length=32),
+    user: AuthUser = Depends(current_user),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
 ) -> JSONResponse:
-    init_db()
-    items, total = list_documents(kb_id=kb_id, status=status, q=q, limit=limit, offset=offset)
+    db.init_db()
+    if user.role in ("admin", "kb_admin"):
+        departments = None
+    else:
+        departments = list(dict.fromkeys([user.department or "public", "public"]))
+    items, total = db.list_documents(
+        kb_id=kb_id,
+        status=status,
+        q=q,
+        department=department,
+        departments=departments,
+        limit=limit,
+        offset=offset,
+    )
     return JSONResponse(
         status_code=200,
         content={
@@ -275,11 +302,13 @@ async def list_documents_api(
 
 
 @router.get("/{doc_id}")
-async def get_document_api(doc_id: str) -> JSONResponse:
-    document = _doc_or_404(doc_id)
+async def get_document_api(
+    doc_id: str, user: AuthUser = Depends(current_user)
+) -> JSONResponse:
+    document = _doc_or_404(doc_id, user)
     if isinstance(document, JSONResponse):
         return document
-    job = get_latest_job(doc_id)
+    job = db.get_latest_job(doc_id)
     payload = _payload(document, job)
     if job is not None:
         payload["job"] = {
@@ -297,18 +326,24 @@ async def get_document_api(doc_id: str) -> JSONResponse:
     return JSONResponse(status_code=200, content=payload)
 
 
-@router.delete("/{doc_id}", status_code=202)
-async def delete_document_api(doc_id: str) -> JSONResponse:
-    document = _doc_or_404(doc_id)
+@router.delete(
+    "/{doc_id}",
+    status_code=202,
+    dependencies=[Depends(require_role("editor", "kb_admin"))],
+)
+async def delete_document_api(
+    doc_id: str, user: AuthUser = Depends(current_user)
+) -> JSONResponse:
+    document = _doc_or_404(doc_id, user)
     if isinstance(document, JSONResponse):
         return document
 
-    deleted = soft_delete_document(doc_id)
+    deleted = db.soft_delete_document(doc_id)
     if deleted is None:
         return _error(404, "DOC_NOT_FOUND", "文档不存在或已删除")
 
     # 元数据先软删，文件/chunk/向量由 deleting 任务异步清理。
-    job = create_job(doc_id, stage="deleting", status="queued")
+    job = db.create_job(doc_id, stage="deleting", status="queued")
     enqueue_job(job["job_id"])
     return JSONResponse(
         status_code=202,
@@ -316,16 +351,22 @@ async def delete_document_api(doc_id: str) -> JSONResponse:
     )
 
 
-@router.post("/{doc_id}/reindex", status_code=202)
-async def reindex_document_api(doc_id: str) -> JSONResponse:
-    document = _doc_or_404(doc_id)
+@router.post(
+    "/{doc_id}/reindex",
+    status_code=202,
+    dependencies=[Depends(require_role("editor", "kb_admin"))],
+)
+async def reindex_document_api(
+    doc_id: str, user: AuthUser = Depends(current_user)
+) -> JSONResponse:
+    document = _doc_or_404(doc_id, user)
     if isinstance(document, JSONResponse):
         return document
-    if not list(get_upload_settings().upload_dir.glob(f"{doc_id}/original.*")):
+    if original_key(doc_id) is None:
         return _error(404, "DOC_NOT_FOUND", "原文不存在，请重新上传")
 
-    update_document(doc_id, status="queued", error_code=None, error_message=None)
-    job = create_job(doc_id, stage="queued")
+    db.update_document(doc_id, status="queued", error_code=None, error_message=None)
+    job = db.create_job(doc_id, stage="queued")
     enqueue_job(job["job_id"])
     return JSONResponse(
         status_code=202,
@@ -338,19 +379,33 @@ async def get_document_content(
     doc_id: str,
     around_line: int | None = Query(None, ge=1),
     page: int | None = Query(None, ge=1),
+    user: AuthUser = Depends(current_user),
 ) -> JSONResponse:
-    document = _doc_or_404(doc_id)
+    document = _doc_or_404(doc_id, user)
     if isinstance(document, JSONResponse):
         return document
     if document["status"] != "ready":
         return _error(409, "DOC_NOT_READY", "文档尚未完成入库，暂不能读取原文")
 
-    settings = get_upload_settings()
-    matches = list(settings.upload_dir.glob(f"{doc_id}/original.*"))
-    if not matches:
+    key = original_key(doc_id)
+    if key is None:
         return _error(404, "DOC_NOT_FOUND", "原文已不存在")
 
-    path = matches[0]
+    path, is_temp = get_storage().materialize(key)
+    try:
+        return _render_content(doc_id, document, path, around_line, page)
+    finally:
+        if is_temp:
+            path.unlink(missing_ok=True)
+
+
+def _render_content(
+    doc_id: str,
+    document: dict[str, Any],
+    path: Path,
+    around_line: int | None,
+    page: int | None,
+) -> Response:
     suffix = path.suffix.lower()
     if page is not None:
         if suffix != ".pdf":
@@ -408,27 +463,32 @@ async def get_document_content(
 
 
 @router.get("/{doc_id}/file")
-async def get_document_file(doc_id: str) -> Response:
-    document = _doc_or_404(doc_id)
+async def get_document_file(
+    doc_id: str, user: AuthUser = Depends(current_user)
+) -> Response:
+    document = _doc_or_404(doc_id, user)
     if isinstance(document, JSONResponse):
         return document
     if document["status"] != "ready":
         return _error(409, "DOC_NOT_READY", "文档尚未完成入库，暂不能预览原文件")
 
-    settings = get_upload_settings()
-    matches = list(settings.upload_dir.glob(f"{doc_id}/original.*"))
-    if not matches:
+    key = original_key(doc_id)
+    if key is None:
         return _error(404, "DOC_NOT_FOUND", "原文已不存在")
-    path = matches[0]
-    if path.suffix.lower() != ".pdf" or document["mime"] != MIME_BY_SUFFIX[".pdf"]:
+    if Path(key).suffix.lower() != ".pdf" or document["mime"] != MIME_BY_SUFFIX[".pdf"]:
         return _error(415, "UNSUPPORTED_FILE_TYPE", "内嵌预览仅支持 PDF")
 
     filename = quote(document["doc_name"])
-    return FileResponse(
-        path,
+    headers = {
+        "Content-Disposition": f"inline; filename*=UTF-8''{filename}",
+        "X-Content-Type-Options": "nosniff",
+    }
+    local = get_storage().local_path(key)
+    if local is not None:
+        return FileResponse(local, media_type=MIME_BY_SUFFIX[".pdf"], headers=headers)
+    # S3 后端不暴露预签名 URL：鉴权必须留在 backend（契约 §7.4）。
+    return StreamingResponse(
+        get_storage().open_stream(key),
         media_type=MIME_BY_SUFFIX[".pdf"],
-        headers={
-            "Content-Disposition": f"inline; filename*=UTF-8''{filename}",
-            "X-Content-Type-Options": "nosniff",
-        },
+        headers=headers,
     )

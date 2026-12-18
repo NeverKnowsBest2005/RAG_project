@@ -49,8 +49,8 @@ def test_health_route(client):
     assert response.status_code == 200
     body = response.json()
     assert body["status"] == "ok"
-    assert body["contract_version"] == "2.0"
-    assert body["min_client_version"] == "1.1"
+    assert body["contract_version"] == "3.0"
+    assert body["min_client_version"] == "2.1"
     assert isinstance(body["kb_loaded"], bool)
     assert isinstance(body["llm_reachable"], bool)
 

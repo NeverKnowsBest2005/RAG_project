@@ -122,6 +122,12 @@ class Settings:
     port: int
     cors_origins: list[str]
     log_level: str
+    # 第三阶段（成员三）：检索服务客户端。默认 local 等价第二阶段行为。
+    retrieval_backend: str
+    retrieval_service_url: str
+    retrieval_service_token: str
+    retrieval_timeout_seconds: float
+    retrieval_retries: int
 
     @property
     def has_key(self) -> bool:
@@ -214,6 +220,11 @@ def build_settings() -> Settings:
         port=port,
         cors_origins=_parse_origins(_raw("CORS_ALLOW_ORIGINS") or _raw("CORS_ORIGINS")),
         log_level=(_raw("LOG_LEVEL") or "INFO").upper(),
+        retrieval_backend=(_raw("RETRIEVAL_BACKEND") or "local").lower(),
+        retrieval_service_url=(_raw("RETRIEVAL_SERVICE_URL") or "").rstrip("/"),
+        retrieval_service_token=_raw("RETRIEVAL_SERVICE_TOKEN") or "",
+        retrieval_timeout_seconds=_raw_float("RETRIEVAL_TIMEOUT_SECONDS", 10.0),
+        retrieval_retries=max(0, _raw_int("RETRIEVAL_RETRIES", 2)),
     )
 
 
@@ -248,6 +259,8 @@ def describe_effective_config(settings: Settings | None = None) -> dict[str, str
         "最大历史轮数": str(cfg.max_history_turns),
         "CORS": ", ".join(cfg.cors_origins),
         "监听": f"{cfg.host}:{cfg.port}",
+        "检索后端": cfg.retrieval_backend,
+        "检索地址": cfg.retrieval_service_url or "(进程内 local)",
     }
 
 
@@ -341,3 +354,218 @@ def build_upload_settings() -> UploadSettings:
 @lru_cache(maxsize=1)
 def get_upload_settings() -> UploadSettings:
     return build_upload_settings()
+
+
+# ============================================================
+# v3 平台层（成员二 S2-02/04/05/06/07）
+#
+# 12-Factor III：所有可变配置只从这里读，代码里不出现主机名、口令、密钥。
+# 优先级：os.environ > .env > 代码默认值。
+# load_dotenv(override=False) 保证进程里已有的环境变量不会被 .env 覆盖，
+# 这正是容器场景要的：镜像里的 .env 只作本地兜底，docker run -e 永远优先。
+# ============================================================
+
+DB_BACKENDS = ("sqlite", "mysql")
+STORAGE_BACKENDS = ("local", "s3")
+AUTH_MODES = ("off", "ldap")
+
+DEFAULT_S3_BUCKET = "rag-documents"
+
+#: 契约 §7.3 角色映射：admin 由 LDAP_ADMIN_GROUP 单独命中且优先；
+#: 这里给 kb_admin / editor 的默认组映射，未命中回落 employee。
+DEFAULT_LDAP_ROLE_MAP = {
+    "cn=rag-kb-admin": "kb_admin",
+    "cn=rag-editor": "editor",
+}
+
+
+class StartupConfigError(RuntimeError):
+    """启动期配置非法。
+
+    宁可让容器起不来，也不要带着空 JWT_SECRET 跑起来——后者会在演示时
+    变成“任何人都能签 token”的静默漏洞。
+    """
+
+
+@dataclass(frozen=True)
+class PlatformSettings:
+    # 数据层
+    db_backend: str
+    mysql_host: str
+    mysql_port: int
+    mysql_user: str
+    mysql_password: str
+    mysql_database: str
+    mysql_connect_timeout: int
+    mysql_max_retries: int
+    # 对象存储
+    storage_backend: str
+    s3_endpoint: str
+    s3_access_key: str
+    s3_secret_key: str
+    s3_bucket: str
+    s3_region: str
+    s3_secure: bool
+    # 认证
+    auth_mode: str
+    jwt_secret: str
+    access_token_ttl_min: int
+    ldap_url: str
+    ldap_base_dn: str
+    ldap_bind_template: str
+    ldap_bind_dn: str
+    ldap_bind_password: str
+    ldap_timeout: float
+    ldap_admin_group: str
+    ldap_role_map: dict[str, str]
+    totp_issuer: str
+    totp_window: int
+    totp_max_fails: int
+    totp_lock_min: int
+    totp_enc_key: str
+
+    @property
+    def auth_enabled(self) -> bool:
+        return self.auth_mode != "off"
+
+    @property
+    def mysql_dsn(self) -> str:
+        """脱敏 DSN，只用于日志。"""
+        return (
+            f"mysql://{self.mysql_user}@{self.mysql_host}:{self.mysql_port}"
+            f"/{self.mysql_database}"
+        )
+
+
+def _raw_json_map(name: str) -> dict[str, str]:
+    raw = _raw(name)
+    if not raw:
+        return {}
+    import json
+
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        _warn(f"{name} 不是合法 JSON，已忽略")
+        return {}
+    if not isinstance(data, dict):
+        _warn(f"{name} 必须是对象（组 DN → 角色），已忽略")
+        return {}
+    return {str(key): str(value) for key, value in data.items()}
+
+
+def build_platform_settings() -> PlatformSettings:
+    load_env_file()
+
+    db_backend = (_raw("DB_BACKEND") or "sqlite").lower()
+    storage_backend = (_raw("STORAGE_BACKEND") or "local").lower()
+    auth_mode = (_raw("AUTH_MODE") or "off").lower()
+
+    return PlatformSettings(
+        db_backend=db_backend,
+        mysql_host=_raw("MYSQL_HOST") or "127.0.0.1",
+        mysql_port=_raw_int("MYSQL_PORT", 3306),
+        mysql_user=_raw("MYSQL_USER") or "rag",
+        mysql_password=_raw("MYSQL_PASSWORD") or "",
+        mysql_database=_raw("MYSQL_DATABASE") or "rag",
+        mysql_connect_timeout=_raw_int("MYSQL_CONNECT_TIMEOUT", 3),
+        mysql_max_retries=max(1, _raw_int("MYSQL_MAX_RETRIES", 5)),
+        storage_backend=storage_backend,
+        s3_endpoint=_raw("S3_ENDPOINT") or "",
+        s3_access_key=_raw("S3_ACCESS_KEY") or "",
+        s3_secret_key=_raw("S3_SECRET_KEY") or "",
+        s3_bucket=_raw("S3_BUCKET") or DEFAULT_S3_BUCKET,
+        s3_region=_raw("S3_REGION") or "us-east-1",
+        s3_secure=_raw_bool("S3_SECURE", False),
+        auth_mode=auth_mode,
+        jwt_secret=_raw("JWT_SECRET") or "",
+        access_token_ttl_min=_raw_int("ACCESS_TOKEN_TTL_MIN", 480),
+        ldap_url=_raw("LDAP_URL") or "",
+        ldap_base_dn=_raw("LDAP_BASE_DN") or "",
+        ldap_bind_template=_raw("LDAP_BIND_TEMPLATE") or "uid={username},{base_dn}",
+        ldap_bind_dn=_raw("LDAP_BIND_DN") or "",
+        ldap_bind_password=_raw("LDAP_BIND_PASSWORD") or "",
+        ldap_timeout=_raw_float("LDAP_TIMEOUT", 3.0),
+        ldap_admin_group=_raw("LDAP_ADMIN_GROUP") or "",
+        ldap_role_map=_raw_json_map("LDAP_ROLE_MAP") or dict(DEFAULT_LDAP_ROLE_MAP),
+        totp_issuer=_raw("TOTP_ISSUER") or "RAG-Platform",
+        totp_window=max(0, _raw_int("TOTP_WINDOW", 1)),
+        totp_max_fails=max(1, _raw_int("TOTP_MAX_FAILS", 5)),
+        totp_lock_min=max(1, _raw_int("TOTP_LOCK_MIN", 15)),
+        totp_enc_key=_raw("TOTP_ENC_KEY") or "",
+    )
+
+
+@lru_cache(maxsize=1)
+def get_platform_settings() -> PlatformSettings:
+    return build_platform_settings()
+
+
+def validate_startup(cfg: PlatformSettings | None = None) -> None:
+    """启动自检：把所有非法配置一次性报出来，而不是一个个试。"""
+    cfg = cfg or get_platform_settings()
+    errors: list[str] = []
+
+    if cfg.db_backend not in DB_BACKENDS:
+        errors.append(f"DB_BACKEND={cfg.db_backend!r} 非法，只能是 {DB_BACKENDS}")
+    if cfg.storage_backend not in STORAGE_BACKENDS:
+        errors.append(
+            f"STORAGE_BACKEND={cfg.storage_backend!r} 非法，只能是 {STORAGE_BACKENDS}"
+        )
+    if cfg.auth_mode not in AUTH_MODES:
+        errors.append(f"AUTH_MODE={cfg.auth_mode!r} 非法，只能是 {AUTH_MODES}")
+
+    if cfg.db_backend == "mysql":
+        if not cfg.mysql_host:
+            errors.append("DB_BACKEND=mysql 时必须配置 MYSQL_HOST")
+        if not cfg.mysql_database:
+            errors.append("DB_BACKEND=mysql 时必须配置 MYSQL_DATABASE")
+        if not cfg.mysql_user:
+            errors.append("DB_BACKEND=mysql 时必须配置 MYSQL_USER")
+
+    if cfg.storage_backend == "s3":
+        if not cfg.s3_endpoint:
+            errors.append("STORAGE_BACKEND=s3 时必须配置 S3_ENDPOINT")
+        if not cfg.s3_bucket:
+            errors.append("STORAGE_BACKEND=s3 时必须配置 S3_BUCKET")
+
+    if cfg.auth_enabled:
+        # 契约 §7.2：JWT_SECRET 漏配直接启动失败，不允许默认值兜底。
+        if not cfg.jwt_secret:
+            errors.append(
+                "AUTH_MODE=ldap 时必须配置 JWT_SECRET（32 字节随机串），"
+                "禁止使用默认值兜底"
+            )
+        elif len(cfg.jwt_secret.encode("utf-8")) < 32:
+            errors.append(
+                f"JWT_SECRET 过短（{len(cfg.jwt_secret.encode('utf-8'))} 字节），"
+                "至少 32 字节（计划 §7.2 要求 32 字节随机串）"
+            )
+        if not cfg.ldap_url:
+            errors.append("AUTH_MODE=ldap 时必须配置 LDAP_URL")
+        if not cfg.ldap_base_dn:
+            errors.append("AUTH_MODE=ldap 时必须配置 LDAP_BASE_DN")
+        if "{username}" not in cfg.ldap_bind_template:
+            errors.append("LDAP_BIND_TEMPLATE 必须包含 {username} 占位符")
+    else:
+        if not cfg.jwt_secret:
+            # off 模式允许无密钥，但要让人看见“这不是生产配置”。
+            _warn("AUTH_MODE=off 且未配置 JWT_SECRET：仅可用于本地调试与回归测试")
+
+    if errors:
+        raise StartupConfigError(
+            "[启动失败] 配置自检未通过：\n- " + "\n- ".join(errors)
+        )
+
+
+def describe_platform_config(cfg: PlatformSettings | None = None) -> dict[str, str]:
+    """启动日志用的生效配置（不含任何密钥明文）。"""
+    cfg = cfg or get_platform_settings()
+    return {
+        "数据后端": cfg.db_backend if cfg.db_backend == "sqlite" else cfg.mysql_dsn,
+        "存储后端": cfg.storage_backend
+        + (f" ({cfg.s3_endpoint}/{cfg.s3_bucket})" if cfg.storage_backend == "s3" else ""),
+        "认证模式": cfg.auth_mode,
+        "JWT 密钥": "已配置" if cfg.jwt_secret else "(未配置)",
+        "LDAP": cfg.ldap_url or "(未配置)",
+    }

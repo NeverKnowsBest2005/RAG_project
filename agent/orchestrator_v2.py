@@ -15,6 +15,7 @@ from agent.prompts_v2 import (
     build_system_prompt,
     is_ticket_intent,
 )
+from agent.skills import SkillLoader, SkillMatch, SkillToolProvider
 from agent.tool_router import (
     DefaultToolProvider,
     ToolProvider,
@@ -233,6 +234,7 @@ class CitationBookV2:
         self.refs: list[dict[str, Any]] = []
         self._by_chunk: dict[str, dict[str, Any]] = {}
         self.best_score = 0.0
+        self.skill: str | None = None
 
     def add(self, hit: Any) -> dict[str, Any] | None:
         if not isinstance(hit, dict):
@@ -375,7 +377,11 @@ def _tool_result_event(
         event["cached"] = True
     if ok:
         hits = _extract_hits(result)
-        event["hit_count"] = int(result.get("data", {}).get("hit_count", len(hits)) or 0) if isinstance(result.get("data"), dict) else len(hits)
+        event["hit_count"] = (
+            int(result.get("data", {}).get("hit_count", len(hits)) or 0)
+            if isinstance(result.get("data"), dict)
+            else len(hits)
+        )
     else:
         error = result.get("error")
         if isinstance(error, dict):
@@ -403,12 +409,33 @@ def _run_qa_v2_events(
     llm: LLMClient,
     tool_provider: ToolProvider,
     min_score: float,
+    system_prompt_suffix: str = "",
+    skill_auto: bool = True,
+    skill_loader: SkillLoader | None = None,
+    skill_provider: SkillToolProvider | None = None,
+    tool_allowlist: tuple[str, ...] | None = None,
 ) -> Iterator[QaEvent]:
     context = MemoryContext.from_payload(memory_context)
     intent = classify_intent(question)
     rewritten_question = resolve_followup(question, context.history)
 
+    skill_loader = skill_loader or SkillLoader()
+    skill_match = skill_loader.best(question) if skill_auto else None
+
     system_prompt = build_system_prompt(intent.kind)
+    if skill_match is not None:
+        system_prompt += "\n\n" + skill_loader.inject(skill_match)
+    if system_prompt_suffix:
+        system_prompt += system_prompt_suffix
+
+    skill_used = skill_match.name if skill_match else None
+    tokens_saved = (
+        max(0, skill_loader.max_injection_tokens - skill_match.tokens)
+        if skill_match
+        else 0
+    )
+    done_extra = {"skill_used": skill_used, "tokens_saved": tokens_saved}
+
     builder = ContextBuilder(budget_tokens=context.budget_tokens)
     built = builder.build(
         context,
@@ -437,11 +464,27 @@ def _run_qa_v2_events(
             ),
         )
 
-    router = ToolRouter(tool_provider, backend=tool_backend)
+    if skill_match is not None:
+        yield QaEvent("skill", skill_match.to_event())
+
+    router = ToolRouter(
+        tool_provider,
+        backend=tool_backend,
+        skill_provider=skill_provider or (SkillToolProvider(skill_loader) if skill_auto else None),
+    )
     schemas = router.schemas_for(intent)
+    if tool_allowlist is not None:
+        allowed = set(tool_allowlist)
+        schemas = [
+            item
+            for item in schemas
+            if isinstance(item, dict)
+            and (item.get("function") or {}).get("name") in allowed
+        ]
 
     messages = built.messages
     citations = CitationBookV2()
+    citations.skill = skill_used
     usage: dict[str, int] = {}
 
     tool_attempted = False
@@ -601,6 +644,7 @@ def _run_qa_v2_events(
             max_reached,
             context.session_id,
             context.message_id,
+            done_extra,
         )
         return
 
@@ -612,11 +656,15 @@ def _run_qa_v2_events(
             max_reached,
             context.session_id,
             context.message_id,
+            done_extra,
         )
         return
 
     if event_citations:
-        yield QaEvent("citation", {"refs": event_citations})
+        citation_data: dict[str, Any] = {"refs": event_citations}
+        if citations.skill:
+            citation_data["skill"] = citations.skill
+        yield QaEvent("citation", citation_data)
 
     streamed_final = False
 
@@ -695,15 +743,14 @@ def _run_qa_v2_events(
             ),
         )
 
-    yield QaEvent(
-        "done",
-        {
-            "finish_reason": "max_iterations" if max_reached else "stop",
-            "session_id": context.session_id,
-            "message_id": context.message_id,
-            "usage": usage,
-        },
-    )
+    done_data = {
+        "finish_reason": "max_iterations" if max_reached else "stop",
+        "session_id": context.session_id,
+        "message_id": context.message_id,
+        "usage": usage,
+    }
+    done_data.update(done_extra)
+    yield QaEvent("done", done_data)
 
 
 def _chunks(text: str, size: int = 8) -> Iterator[str]:
@@ -718,20 +765,21 @@ def _stream_fixed(
     max_reached: bool,
     session_id: str = "",
     message_id: str = "",
+    done_extra: dict[str, Any] | None = None,
 ) -> Iterator[QaEvent]:
     if refs:
         yield QaEvent("citation", {"refs": refs})
     for delta in _chunks(text):
         yield QaEvent("token", {"delta": delta})
-    yield QaEvent(
-        "done",
-        {
-            "finish_reason": "max_iterations" if max_reached else "stop",
-            "session_id": session_id,
-            "message_id": message_id,
-            "usage": usage,
-        },
-    )
+    done_data = {
+        "finish_reason": "max_iterations" if max_reached else "stop",
+        "session_id": session_id,
+        "message_id": message_id,
+        "usage": usage,
+    }
+    if done_extra:
+        done_data.update(done_extra)
+    yield QaEvent("done", done_data)
 
 
 def run_qa_v2(
@@ -743,6 +791,11 @@ def run_qa_v2(
     min_score: float = DEFAULT_RETRIEVAL_MIN_SCORE,
     llm: LLMClient | None = None,
     tool_provider: ToolProvider | None = None,
+    system_prompt_suffix: str = "",
+    skill_auto: bool = True,
+    skill_loader: SkillLoader | None = None,
+    skill_provider: SkillToolProvider | None = None,
+    tool_allowlist: tuple[str, ...] | None = None,
 ) -> Iterator[QaEvent]:
     """校验参数并返回 v2 问答事件迭代器。
 
@@ -765,4 +818,9 @@ def run_qa_v2(
         llm=llm or EnvLLM(),
         tool_provider=tool_provider or DefaultToolProvider(tool_backend),
         min_score=min_score,
+        system_prompt_suffix=system_prompt_suffix,
+        skill_auto=skill_auto,
+        skill_loader=skill_loader,
+        skill_provider=skill_provider,
+        tool_allowlist=tool_allowlist,
     )
