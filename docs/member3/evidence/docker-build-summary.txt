@@ -1,2 +1,0 @@
-#4 transferring context: 162.95kB done
-#17 naming to docker.io/library/rag-retrieval:1.0 done

@@ -1,4 +1,0 @@
-REPOSITORY:TAG	SIZE	CREATED
-rag-backend:3.0	440MB	50 minutes ago
-rag-retrieval:1.0	493MB	2 hours ago
-rag-frontend:3.0	31.4MB	2 hours ago
