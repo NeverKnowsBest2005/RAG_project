@@ -1,0 +1,18 @@
+=== 1) 启动无卷 MySQL (rag-mysql-novol:3311) ===
+58e4955d803a7b4f5e4e475f4b42eb85dac69094f20eb6b529ac37d028b07a9e
+ready=True
+id	note
+1	未挂载数据卷，删容器前写入
+=== 2) docker rm -f rag-mysql-novol ===
+rag-mysql-novol
+=== 3) 重新创建同名无卷 MySQL ===
+dccbd3bae349cc135e71310bfba3a3bf3da3308b480464895c9e67c609764e39
+ready=True
+docker : mysql: [Warning] Using a password on the command line interface can be insecure.
+所在位置 行:1 字符: 1556
++ ... ePath $log; docker exec rag-mysql-novol mysql -uroot -prootpass rag - ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (mysql: [Warning...an be insecure.:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+
+ERROR 1146 (42S02) at line 1: Table 'rag.t_probe' doesn't exist

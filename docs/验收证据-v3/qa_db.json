@@ -1,0 +1,49 @@
+[
+  {
+    "name": "skill",
+    "session_id": "evidence-skill-85127f33",
+    "skill_loads": 1,
+    "npc": [],
+    "gaps": []
+  },
+  {
+    "name": "npc_ok",
+    "session_id": "evidence-npc_ok-407e7d9a",
+    "skill_loads": 1,
+    "npc": [
+      {
+        "id": 6,
+        "npc_id": "hr",
+        "resolved": 1,
+        "skill_used": "annual-leave",
+        "ticket_no": null,
+        "question": "员工每年享有几天年假？年假怎么申请？"
+      }
+    ],
+    "gaps": []
+  },
+  {
+    "name": "npc_gap",
+    "session_id": "evidence-npc_gap-c8d7ce71",
+    "skill_loads": 0,
+    "npc": [
+      {
+        "id": 7,
+        "npc_id": "hr",
+        "resolved": 0,
+        "skill_used": null,
+        "ticket_no": "TKT-20261223-CB6AE3",
+        "question": "公司火星基地员工食堂每天的菜单是什么？"
+      }
+    ],
+    "gaps": [
+      {
+        "id": 1,
+        "npc_id": "hr",
+        "reason": "no_citation",
+        "hit_count": 5,
+        "question": "公司火星基地员工食堂每天的菜单是什么？"
+      }
+    ]
+  }
+]

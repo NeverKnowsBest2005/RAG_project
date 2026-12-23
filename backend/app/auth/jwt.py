@@ -1,7 +1,7 @@
 """JWT（S2-07）：HS256、8 小时、claims 固定（契约 §7.3）。
 
-``jti`` 黑名单放在进程内字典里——单容器演示够用，阶段四换 Redis 后
-只需替换 ``revoke`` / ``is_revoked`` 两个函数，调用方不动。
+``jti`` 黑名单同时写进程内字典与可选的 Redis（``REDIS_URL``）；
+Redis 不可达时 fail-open 退回进程内，保证 logout 之外的功能不中断。
 """
 
 from __future__ import annotations
@@ -11,6 +11,8 @@ import uuid
 from typing import Any
 
 import jwt as pyjwt
+
+from .. import cache
 
 ISSUER = "rag-platform"
 CONTRACT_VER = "3.0"
@@ -79,14 +81,23 @@ def decode(token: str, secret: str) -> dict[str, Any]:
 
 
 def revoke(jti: str, exp: int | None = None) -> None:
-    _revoked[jti] = int(exp or (time.time() + 8 * 3600))
+    expires_at = int(exp or (time.time() + 8 * 3600))
+    _revoked[jti] = expires_at
+    ttl = max(1, expires_at - int(time.time()))
+    cache.set_json(f"rag:auth:revoked:{jti}", True, ttl)
 
 
 def is_revoked(jti: str) -> bool:
     if not jti:
         return False
     _prune()
-    return jti in _revoked
+    if jti in _revoked:
+        return True
+    if cache.get_json(f"rag:auth:revoked:{jti}"):
+        # 其他后端副本/其他进程写入的黑名单，缓存在本进程一小段时间。
+        _revoked[jti] = int(time.time()) + 3600
+        return True
+    return False
 
 
 def _prune() -> None:
@@ -96,5 +107,6 @@ def _prune() -> None:
 
 
 def reset_blacklist() -> None:
-    """测试用：清空吊销表。"""
+    """测试用：清空吊销表（含 Redis 中的同名键）。"""
     _revoked.clear()
+    cache.delete_prefix("rag:auth:revoked:")

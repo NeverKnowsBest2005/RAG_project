@@ -44,6 +44,7 @@ from .config import (
     get_upload_settings,
     validate_startup,
 )
+from . import cache
 from . import db_factory as db
 from .auth import register_auth_handlers
 from .auth.deps import AuthUser, current_user
@@ -259,9 +260,14 @@ async def health() -> dict:
             logger.exception("健康检查统计锁定用户失败")
 
     retrieval_status = await asyncio.to_thread(_retrieval_status)
+    cache_status = await asyncio.to_thread(cache.health)
     if database != "ok":
         overall = "down"
-    elif (platform.auth_enabled and ldap_status == "down") or retrieval_status == "degraded":
+    elif (
+        (platform.auth_enabled and ldap_status == "down")
+        or retrieval_status == "degraded"
+        or cache_status["status"] == "degraded"
+    ):
         overall = "degraded"
     else:
         overall = "ok"
@@ -283,11 +289,7 @@ async def health() -> dict:
         "contract": {"version": "3.0", "min_client_version": "2.1"},
         "db": {"backend": db.backend_name(), "status": database},
         "storage": {"backend": platform.storage_backend, "status": storage},
-        "cache": {
-            "backend": "in-process",
-            "status": "degraded",
-            "detail": "阶段四接 Redis；当前 password_token 与 jti 黑名单在进程内",
-        },
+        "cache": cache_status,
         "retrieval": retrieval_status,
         "retrieval_backend": settings.retrieval_backend,
         "llm": {

@@ -202,7 +202,7 @@ def main() -> int:
         )
         keys = [
             item["Key"]
-            for item in s3.list_objects_v2(Bucket="rag-documents", Prefix=doc_id).get(
+            for item in s3.list_objects_v2(Bucket="rag-uploads", Prefix=doc_id).get(
                 "Contents", []
             )
         ]

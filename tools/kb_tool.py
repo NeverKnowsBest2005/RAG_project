@@ -132,8 +132,32 @@ def _search_once(
     kb_id: str | None,
     filters: dict[str, Any],
     mode: str,
-) -> tuple[list[dict[str, Any]], str]:
-    """优先 search_v2，失败/未实现时回退 v1；返回 hits 与实际模式。"""
+) -> tuple[list[dict[str, Any]], str, str | None]:
+    """优先独立检索服务（RETRIEVAL_BACKEND=http），再 search_v2，最后回退 v1。"""
+    try:
+        from backend.app.retrieval_client import remote_enabled, search as remote_search
+
+        if remote_enabled():
+            result = remote_search(
+                query,
+                top_k=top_k,
+                kb_id=kb_id or "default",
+                mode=mode,
+                filters=filters or None,
+            )
+            hits = result.get("hits") if isinstance(result, dict) else None
+            if isinstance(hits, list):
+                resolved_mode = str(result.get("mode") or mode)
+                return (
+                    [item for item in hits if isinstance(item, dict)],
+                    f"{resolved_mode}:remote" if not result.get("degraded") else f"{resolved_mode}:remote-degraded",
+                    str(result["degraded"]) if result.get("degraded") else None,
+                )
+    except ImportError:
+        pass
+    except Exception:
+        logger.warning("独立检索服务调用失败，回退进程内检索", exc_info=True)
+
     try:
         from retrieval import searcher as searcher_module
 
@@ -148,7 +172,11 @@ def _search_once(
             )
             hits = result.get("hits") if isinstance(result, dict) else None
             if isinstance(hits, list):
-                return [item for item in hits if isinstance(item, dict)], f"{mode}:search_v2"
+                return (
+                    [item for item in hits if isinstance(item, dict)],
+                    f"{mode}:search_v2",
+                    None,
+                )
     except TypeError:
         logger.info("search_v2 签名不兼容，回退 search")
     except Exception:
@@ -161,6 +189,7 @@ def _search_once(
     return (
         [item for item in hits if isinstance(item, dict)] if isinstance(hits, list) else [],
         "keyword:fallback",
+        None,
     )
 
 
@@ -208,7 +237,7 @@ def _kb_search(args: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     filters = args.get("filters") if isinstance(args.get("filters"), dict) else {}
     mode = str(args.get("mode") or "hybrid")
 
-    raw_hits, mode_used = _search_once(
+    raw_hits, mode_used, degraded = _search_once(
         query=query,
         top_k=top_k,
         kb_id=kb_id,
@@ -232,7 +261,7 @@ def _kb_search(args: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     hits = _filter_hits(hits, filters, kb_id)
     hits = hits[:top_k]
 
-    return {
+    payload: dict[str, Any] = {
         "query": query,
         "top_k": top_k,
         "kb_id": kb_id or "default",
@@ -240,8 +269,11 @@ def _kb_search(args: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
         "hits": hits,
         "hit_count": len(hits),
         "elapsed_ms": int((time.perf_counter() - started) * 1000),
-        "backend": "local",
+        "backend": "remote" if mode_used.endswith((":remote", ":remote-degraded")) else "local",
     }
+    if degraded:
+        payload["degraded"] = degraded
+    return payload
 
 
 def _document_payload(document: dict[str, Any]) -> dict[str, Any]:

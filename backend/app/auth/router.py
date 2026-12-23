@@ -1,8 +1,8 @@
 """``/api/auth/*`` 契约实现（S2-08，契约 §7.3）。
 
-两段式登录的中间态 ``password_token`` 放进程内字典：一次性、5 分钟、
-绑定 ip+ua。单容器演示足够；阶段四换 Redis 时只替换
-``_issue_password_token`` / ``_consume_password_token`` 两个函数。
+两段式登录的中间态 ``password_token``：一次性、5 分钟、绑定 ip+ua。
+配置 ``REDIS_URL`` 时写入 Redis（跨进程可用），同时保留进程内副本，
+Redis 不可达时 fail-open，不影响登录。
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, ConfigDict, Field
 
+from .. import cache
 from ..config import get_platform_settings
 from . import jwt as jwt_mod
 from . import store
@@ -76,19 +77,25 @@ def _client_meta(request: Request) -> tuple[str, str]:
 def _issue_password_token(user_id: str, username: str, request: Request) -> str:
     token = "tkt_" + secrets.token_urlsafe(18)
     ip, ua = _client_meta(request)
-    _PASSWORD_TOKENS[token] = {
+    record = {
         "user_id": user_id,
         "username": username,
         "exp": time.time() + PASSWORD_TOKEN_TTL,
         "ip": ip,
         "ua": ua,
     }
+    _PASSWORD_TOKENS[token] = record
+    cache.set_json(f"rag:auth:pwd:{token}", record, PASSWORD_TOKEN_TTL)
     _prune_tokens()
     return token
 
 
 def _consume_password_token(token: str, request: Request) -> dict[str, Any]:
-    record = _PASSWORD_TOKENS.pop(token, None)
+    # Redis 侧 GETDEL 保证跨副本一次性；Redis 不可达时退回本地字典（fail-open）。
+    record = cache.pop_json(f"rag:auth:pwd:{token}")
+    local = _PASSWORD_TOKENS.pop(token, None)
+    if record is None:
+        record = local
     if record is None:
         raise AuthError(401, AUTH_REQUIRED, "password_token 无效或已使用，请重新登录")
     if record["exp"] < time.time():
@@ -107,8 +114,9 @@ def _prune_tokens() -> None:
 
 
 def reset_password_tokens() -> None:
-    """测试用：清空一次性凭证。"""
+    """测试用：清空一次性凭证（含 Redis 中的同名键）。"""
     _PASSWORD_TOKENS.clear()
+    cache.delete_prefix("rag:auth:pwd:")
 
 
 # ----------------------------------------------------------------------
@@ -273,7 +281,12 @@ async def login_totp(payload: TotpLoginRequest, request: Request) -> dict[str, A
     if not secret:
         raise AuthError(401, AUTH_TOTP_INVALID, "尚未绑定动态码，请先完成绑定")
 
-    result = _totp_service().verify(secret, payload.code, int(row.get("totp_last_step") or 0))
+    replay_key = f"rag:auth:totp-step:{row['user_id']}"
+    last_step = max(
+        int(row.get("totp_last_step") or 0),
+        cache.get_int(replay_key) or 0,
+    )
+    result = _totp_service().verify(secret, payload.code, last_step)
     ip, ua = _client_meta(request)
 
     if not result.ok:
@@ -315,6 +328,7 @@ async def login_totp(payload: TotpLoginRequest, request: Request) -> dict[str, A
         )
 
     store.update_last_step(str(row["user_id"]), result.step)
+    cache.set_int(replay_key, result.step, 120)
     store.reset_failures(str(row["user_id"]))
     recovery_codes: list[str] | None = None
     if not row.get("totp_enabled"):
@@ -385,6 +399,7 @@ async def activate(
     codes = _totp_service().recovery_codes()
     store.enable_totp(user.user_id, secret, codes)
     store.update_last_step(user.user_id, result.step)
+    cache.set_int(f"rag:auth:totp-step:{user.user_id}", result.step, 120)
     return {"totp_enabled": True, "recovery_codes": codes}
 
 

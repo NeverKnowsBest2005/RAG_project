@@ -1,0 +1,12 @@
+docker exec rag-backend id
+uid=10001(app) gid=10001(app) groups=10001(app)
+docker exec rag-frontend id
+uid=101(nginx) gid=101(nginx) groups=101(nginx)
+
+docker inspect rag-backend（挂载）
+/app/knowledge_base  <-  RAG_project/knowledge_base  (ro, bind)
+/app/skills  <-  RAG_project/skills  (ro, bind)
+/app/data/audit  <-  RAG_project/data/audit  (rw, bind)
+/app/data/uploads  <-  RAG_project/data/uploads  (rw, bind)
+
+网络：bridge　IP：172.17.0.8

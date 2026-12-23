@@ -1,0 +1,9 @@
+NAMES	IMAGE	STATUS	PORTS
+rag-frontend	rag-frontend:3.0	Up 21 minutes (healthy)	0.0.0.0:8080->80/tcp, [::]:8080->80/tcp
+rag-backend	rag-backend:3.0	Up 22 minutes (healthy)	0.0.0.0:8002->8000/tcp, [::]:8002->8000/tcp
+rag-retrieval	rag-retrieval:1.0	Up 22 minutes (healthy)	0.0.0.0:8100->8100/tcp, [::]:8100->8100/tcp
+rag-ldap	osixia/openldap:1.5.0	Up 22 minutes (healthy)	0.0.0.0:3890->389/tcp, [::]:3890->389/tcp
+rag-chroma	chromadb/chroma:1.5.9	Up 22 minutes (healthy)	0.0.0.0:18010->8000/tcp, [::]:18010->8000/tcp
+rag-minio	bitnamilegacy/minio:latest	Up 22 minutes (healthy)	0.0.0.0:9100->9000/tcp, [::]:9100->9000/tcp, 0.0.0.0:9101->9001/tcp, [::]:9101->9001/tcp
+rag-redis	redis:7	Up 22 minutes (healthy)	0.0.0.0:6379->6379/tcp, [::]:6379->6379/tcp
+rag-mysql	mysql:8.4	Up 22 minutes (healthy)	0.0.0.0:3310->3306/tcp, [::]:3310->3306/tcp

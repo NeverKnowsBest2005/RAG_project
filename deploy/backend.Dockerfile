@@ -36,11 +36,11 @@ RUN groupadd --gid 10001 app \
 
 WORKDIR /app
 
-COPY --from=builder /wheels /wheels
 COPY backend/requirements.txt backend/requirements-platform.txt ./
-RUN pip install --no-index --find-links=/wheels \
+RUN --mount=type=bind,from=builder,source=/wheels,target=/wheels \
+    pip install --no-index --find-links=/wheels \
         -r requirements.txt -r requirements-platform.txt \
-    && rm -rf /wheels requirements.txt requirements-platform.txt
+    && rm -f requirements.txt requirements-platform.txt
 
 # 只拷运行期需要的包：frontend、tests、docs 不进镜像。
 COPY --chown=10001:10001 backend ./backend
@@ -52,6 +52,8 @@ COPY --chown=10001:10001 tools ./tools
 COPY --chown=10001:10001 services ./services
 COPY --chown=10001:10001 mcp_server ./mcp_server
 COPY --chown=10001:10001 knowledge_base ./knowledge_base
+COPY --chown=10001:10001 npc ./npc
+COPY --chown=10001:10001 skills ./skills
 
 RUN mkdir -p /app/data/uploads /app/data/audit \
     && chown -R 10001:10001 /app/data

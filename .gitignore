@@ -129,3 +129,6 @@ data/
 tests/.artifacts/
 tests/reports/*.html
 *.actual.json
+
+# 部署备份与恢复实验产物（由 deploy/run/backup.ps1 生成）
+backup/

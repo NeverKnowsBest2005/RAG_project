@@ -11,5 +11,6 @@ pyotp>=2.9,<3            # TOTP
 PyJWT>=2.8,<3            # JWT HS256
 cryptography>=42         # Fernet 加密 TOTP secret
 boto3>=1.34,<2           # S3/MinIO
+redis>=5,<7              # 阶段四 Redis（password_token/jti 黑名单/TOTP 重放标记）
 qrcode>=7.4,<9           # otpauth URI → PNG
 pillow>=10               # qrcode 的 PNG 后端

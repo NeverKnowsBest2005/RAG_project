@@ -140,7 +140,13 @@ class RetrievalIndex:
         )
 
     def _server_version(self) -> str:
-        """向真实 Chroma Server 查询版本，而不是只信任部署环境变量。"""
+        """向真实 Chroma Server 查询其 HTTP API 版本。
+
+        官方镜像的 ``/api/v2/version`` 与 ``HttpClient.get_version()`` 返回的是
+        API 版本（Chroma 1.x 为 ``1.0.0``），并不是 pip/镜像包版本；这里用它做
+        连通性与主版本兼容检查，展示用的 server 包版本取部署标签
+        ``CHROMA_SERVER_VERSION``（默认与镜像 tag 对齐）。
+        """
         store = self.new_store()
         try:
             client = store._client
@@ -168,7 +174,13 @@ class RetrievalIndex:
     def _check_version(self) -> str:
         client_version = _installed_chroma_version()
         if self.settings.chroma_mode in {"server", "http", "remote"}:
-            server_version = self._server_version()
+            api_version = self._server_version()
+            if _major_version(api_version) != _major_version(client_version):
+                raise IndexUnavailable(
+                    "CHROMA_VERSION_MISMATCH",
+                    f"Chroma 客户端 {client_version} 与服务端 API {api_version} 主版本不一致，拒绝使用",
+                )
+            server_version = self.settings.chroma_server_version
         else:
             # 进程内 persistent 模式没有独立 server，版本就是客户端版本。
             server_version = client_version

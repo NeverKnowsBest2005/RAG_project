@@ -27,7 +27,13 @@ def test_multi_stage_build() -> None:
     stages = re.findall(r"^FROM\s+\S+(?:\s+AS\s+(\w+))?", text, flags=re.MULTILINE)
     assert len(stages) == 2, f"应为两阶段构建，实际 {stages}"
     assert stages[0] == "builder"
-    assert "COPY --from=builder /wheels" in text
+    # runtime 阶段可通过 COPY --from=builder 或构建期 bind mount 复用 builder 的 wheel；
+    # 后者不会把 /wheels 写进最终镜像层，同样满足“runtime 只装 wheel、不带编译工具”的约束。
+    assert (
+        "COPY --from=builder /wheels" in text
+        or "--mount=type=bind,from=builder,source=/wheels" in text
+    ), "runtime 阶段应复用 builder 的 /wheels"
+    assert "--no-index --find-links=/wheels" in text
     assert "pip wheel" in text
 
 

@@ -369,7 +369,7 @@ DB_BACKENDS = ("sqlite", "mysql")
 STORAGE_BACKENDS = ("local", "s3")
 AUTH_MODES = ("off", "ldap")
 
-DEFAULT_S3_BUCKET = "rag-documents"
+DEFAULT_S3_BUCKET = "rag-uploads"
 
 #: 契约 §7.3 角色映射：admin 由 LDAP_ADMIN_GROUP 单独命中且优先；
 #: 这里给 kb_admin / editor 的默认组映射，未命中回落 employee。
@@ -398,6 +398,8 @@ class PlatformSettings:
     mysql_database: str
     mysql_connect_timeout: int
     mysql_max_retries: int
+    # 缓存（阶段四 Redis；留空=进程内）
+    redis_url: str
     # 对象存储
     storage_backend: str
     s3_endpoint: str
@@ -470,6 +472,7 @@ def build_platform_settings() -> PlatformSettings:
         mysql_database=_raw("MYSQL_DATABASE") or "rag",
         mysql_connect_timeout=_raw_int("MYSQL_CONNECT_TIMEOUT", 3),
         mysql_max_retries=max(1, _raw_int("MYSQL_MAX_RETRIES", 5)),
+        redis_url=_raw("REDIS_URL") or "",
         storage_backend=storage_backend,
         s3_endpoint=_raw("S3_ENDPOINT") or "",
         s3_access_key=_raw("S3_ACCESS_KEY") or "",
@@ -566,6 +569,7 @@ def describe_platform_config(cfg: PlatformSettings | None = None) -> dict[str, s
         "存储后端": cfg.storage_backend
         + (f" ({cfg.s3_endpoint}/{cfg.s3_bucket})" if cfg.storage_backend == "s3" else ""),
         "认证模式": cfg.auth_mode,
+        "Redis 缓存": "已配置" if cfg.redis_url else "(未配置，进程内)",
         "JWT 密钥": "已配置" if cfg.jwt_secret else "(未配置)",
         "LDAP": cfg.ldap_url or "(未配置)",
     }

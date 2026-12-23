@@ -1,0 +1,43 @@
+SSE（npc / done 事件）
+[npc_ok] event: npc
+data: {"type": "npc", "npc_id": "hr", "npc_name": "HR 小助手", "writeback_id": 6, "resolved": true, "ticket_no": null, "latency_ms": 21}
+
+[npc_ok] event: done
+data: {"finish_reason": "stop", "session_id": "evidence-npc_ok-407e7d9a", "message_id": "m-0c984133", "skill_used": "annual-leave", "tokens_saved": 539, "npc_id": "hr", "usage": {}}
+
+[npc_gap] event: npc
+data: {"type": "npc", "npc_id": "hr", "npc_name": "HR 小助手", "writeback_id": 7, "resolved": false, "ticket_no": "TKT-20261223-CB6AE3", "latency_ms": 126}
+
+[npc_gap] event: done
+data: {"finish_reason": "stop", "session_id": "evidence-npc_gap-c8d7ce71", "message_id": "m-c9273a74", "skill_used": null, "tokens_saved": 0, "npc_id": "hr", "usage": {}}
+
+npc_interactions:
+[
+  {
+    "id": 6,
+    "session_id": "evidence-npc_ok-407e7d9a",
+    "npc_id": "hr",
+    "resolved": 1,
+    "skill_used": "annual-leave",
+    "ticket_no": null
+  },
+  {
+    "id": 7,
+    "session_id": "evidence-npc_gap-c8d7ce71",
+    "npc_id": "hr",
+    "resolved": 0,
+    "skill_used": null,
+    "ticket_no": "TKT-20261223-CB6AE3"
+  }
+]
+
+npc_gaps:
+[
+  {
+    "id": 1,
+    "session_id": "evidence-npc_gap-c8d7ce71",
+    "npc_id": "hr",
+    "reason": "no_citation",
+    "hit_count": 5
+  }
+]

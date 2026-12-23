@@ -1,0 +1,53 @@
+event: start
+data: {"message_id": "m-70613c8f", "session_id": "evidence-skill-85127f33", "user_id": "u_b07b1ba3", "contract_version": "3.0"}
+
+event: memory
+data: {"compressed": false, "summary_tokens": 0, "kept_turns": 0, "applied_preferences": []}
+
+event: skill
+data: {"type": "skill", "name": "annual-leave", "title": "年假计算", "score": 0.3939, "tokens": 261, "truncated": false, "source": "skills/annual-leave/SKILL.md"}
+
+event: tool_call
+data: {"tool": "kb_search", "args": {"query": "员工每年享有几天年假？年假怎么申请？", "top_k": 5}, "call_id": "c-001"}
+
+event: tool_result
+data: {"tool": "kb_search", "call_id": "c-001", "ok": true, "latency_ms": 43, "hit_count": 5, "trace_id": "146924720e07"}
+
+event: citation
+data: {"refs": [{"ref_id": 1, "chunk_id": "doc_9C268D9560::v1::c0002", "doc_id": "doc_9C268D9560", "doc_name": "e2e-年假-ee6d03db.md", "chunk_index": 2, "score": 0.298, "source_path": "data/uploads/doc_9C268D9560/original.md", "start_line": 5, "end_line": 5, "page_no": null, "locator": {"type": "line", "page_no": null, "start_line": 5, "end_line": 5}, "text": "员工每年享有 5 天带薪年假。"}, {"ref_id": 2, "chunk_id": "doc_C1AA7DBDE2::v1::c0002", "doc_id": "doc_C1AA7DBDE2", "doc_name": "e2e-年假-1b400588.md", "chunk_index": 2, "score": 0.298, "source_path": "data/uploads/doc_C1AA7DBDE2/original.md", "start_line": 5, "end_line": 5, "page_no": null, "locator": {"type": "line", "page_no": null, "start_line": 5, "end_line": 5}, "text": "员工每年享有 5 天带薪年假。"}, {"ref_id": 3, "chunk_id": "doc_944DAD7F84::v1::c0002", "doc_id": "doc_944DAD7F84", "doc_name": "e2e-年假-259c7612.md", "chunk_index": 2, "score": 0.298, "source_path": "data/uploads/doc_944DAD7F84/original.md", "start_line": 5, "end_line": 5, "page_no": null, "locator": {"type": "line", "page_no": null, "start_line": 5, "end_line": 5}, "text": "员工每年享有 5 天带薪年假。"}, {"ref_id": 4, "chunk_id": "doc_1B554029BE::v1::c0002", "doc_id": "doc_1B554029BE", "doc_name": "e2e-年假-969dbba4.md", "chunk_index": 2, "score": 0.298, "source_path": "data/uploads/doc_1B554029BE/original.md", "start_line": 5, "end_line": 5, "page_no": null, "locator": {"type": "line", "page_no": null, "start_line": 5, "end_line": 5}, "text": "员工每年享有 5 天带薪年假。"}, {"ref_id": 5, "chunk_id": "doc_7903152108::v1::c0002", "doc_id": "doc_7903152108", "doc_name": "e2e-年假-88da13eb.md", "chunk_index": 2, "score": 0.298, "source_path": "data/uploads/doc_7903152108/original.md", "start_line": 5, "end_line": 5, "page_no": null, "locator": {"type": "line", "page_no": null, "start_line": 5, "end_line": 5}, "text": "员工每年享有 5 天带薪年假。"}]}
+
+event: token
+data: {"delta": "根据《e2e-年"}
+
+event: token
+data: {"delta": "假-ee6d03"}
+
+event: token
+data: {"delta": "db》的规定：员"}
+
+event: token
+data: {"delta": "工每年享有 5 "}
+
+event: token
+data: {"delta": "天带薪年假。[1"}
+
+event: token
+data: {"delta": "]。根据《e2e"}
+
+event: token
+data: {"delta": "-年假-1b40"}
+
+event: token
+data: {"delta": "0588》的规定"}
+
+event: token
+data: {"delta": "：员工每年享有 "}
+
+event: token
+data: {"delta": "5 天带薪年假。"}
+
+event: token
+data: {"delta": "[2]。"}
+
+event: done
+data: {"finish_reason": "stop", "session_id": "evidence-skill-85127f33", "message_id": "m-70613c8f", "skill_used": "annual-leave", "tokens_saved": 539, "usage": {}}

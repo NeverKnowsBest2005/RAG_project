@@ -1,0 +1,8 @@
+tail -3 data/audit/mcp.jsonl
+{"ts": "2026-12-23T06:44:21+0000", "tool": "kb_search", "ok": true, "latency_ms": 32, "trace_id": "97ba040d692b", "container": "rag-backend", "pid": 1, "session_id": "s_E016D061B4"}
+{"ts": "2026-12-23T06:48:13+0000", "tool": "kb_search", "ok": true, "latency_ms": 91, "trace_id": "a8edc47c7b9f", "container": "rag-backend", "pid": 1, "session_id": "snap-8e1a546b"}
+{"ts": "2026-12-23T07:01:56+0000", "tool": "kb_search", "ok": true, "latency_ms": 41, "trace_id": "2f32cf5fab41", "container": "rag-backend", "pid": 1, "session_id": "s_488B5654BE"}
+
+docker logs rag-backend | grep tool_audit | tail -3
+2026-12-23 06:48:13,402 INFO tools.audit - tool_audit tool=kb_search ok=True latency_ms=91 trace_id=a8edc47c7b9f container=rag-backend pid=1
+2026-12-23 07:01:56,384 INFO tools.audit - tool_audit tool=kb_search ok=True latency_ms=41 trace_id=2f32cf5fab41 container=rag-backend pid=1

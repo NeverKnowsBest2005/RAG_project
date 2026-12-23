@@ -49,7 +49,6 @@ def _remote_ingest_payload(
 
     doc_id = str(document["doc_id"])
     version = int(document.get("version") or 1)
-    display_path = _relative_source_path(path)
     storage_backend = get_platform_settings().storage_backend
     object_key = (
         object_key
@@ -58,20 +57,24 @@ def _remote_ingest_payload(
     )
     if not object_key and (os.getenv("RETRIEVAL_UPLOAD_SOURCE") or "").lower() == "object":
         object_key = f"{doc_id}/{version}/{path.name}"
+    use_object = bool(object_key) and (
+        storage_backend == "s3"
+        or (os.getenv("RETRIEVAL_UPLOAD_SOURCE") or "").lower() == "object"
+    )
+    filename = str(document.get("doc_name") or path.name)
+    display_path = (
+        f"data/uploads/{object_key}" if use_object else _relative_source_path(path)
+    )
 
     payload: dict = {
         "doc_id": doc_id,
         "kb_id": str(document.get("kb_id") or "default"),
         "department": str(document.get("department") or "public"),
         "version": version,
-        "filename": path.name,
+        "filename": filename,
         "mime": str(document.get("mime") or ""),
         "source_path": display_path,
     }
-    use_object = bool(object_key) and (
-        storage_backend == "s3"
-        or (os.getenv("RETRIEVAL_UPLOAD_SOURCE") or "").lower() == "object"
-    )
     if use_object:
         payload["object_key"] = str(object_key)
     else:

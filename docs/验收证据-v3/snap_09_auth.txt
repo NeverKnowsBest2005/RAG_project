@@ -1,0 +1,15 @@
+ldapsearch (uid=zhangsan)
+dn: uid=zhangsan,ou=people,dc=example,dc=com
+uid: zhangsan
+cn: Zhang San
+displayName: 张三
+
+ldapsearch (cn=rag-editor)
+dn: cn=rag-editor,ou=groups,dc=example,dc=com
+member: uid=lisi,ou=people,dc=example,dc=com
+
+GET /api/auth/me
+{"user_id": "u_b07b1ba3", "username": "zhangsan", "role": "employee", "department": "hr", "groups": ["cn=rag-users,ou=groups,dc=example,dc=com"]}
+
+POST /api/documents（employee）
+HTTP 403  {"error":{"code":"AUTH_FORBIDDEN","message":"当前角色无权执行该操作"}}

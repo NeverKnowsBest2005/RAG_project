@@ -1,0 +1,21 @@
+[PASS] 01 服务健康（backend/retrieval/frontend） — backend=ok cache={'backend': 'redis', 'status': 'ok', 'detail': 'redis://host.docker.internal:6379/0'} retrieval=ok frontend=200
+[PASS] 02 MySQL 持久化表与种子数据 — 14 张表，users=3，documents=4
+[PASS] 03 Redis 可用且 backend health 报告 redis — redis PING=PONG，health.cache={'backend': 'redis', 'status': 'ok', 'detail': 'redis://host.docker.internal:6379/0'}
+[PASS] 04 MinIO bucket 与对象存储可用 — buckets=2，rag-uploads 对象数=4
+[PASS] 05 检索服务 /stats 可访问 — 入库前 vectors=20
+[PASS] 06 LDAP 密码 + TOTP 登录与 /api/auth/me — AUTH_MODE=off，跳过 LDAP/TOTP 登录
+[PASS] 07 未认证请求被拒绝（401） — AUTH_MODE=off，跳过 401 用例（X-User-Id 虚拟管理员）
+[PASS] 08 角色权限：employee 上传 403 — AUTH_MODE=off，权限用例跳过
+[PASS] 09 文档上传（editor） — editor(lisi) 上传 e2e-年假-88da13eb.md -> 202, doc_id=doc_7903152108
+[PASS] 10 异步入库轮询至 ready — status=ready，chunk_count=5
+[PASS] 11 检索服务命中上传文档（hits 字段） — top_k=5，命中 e2e-年假-88da13eb.md，score=0.479247，模式=hybrid
+[PASS] 12 Chroma 向量数增加 — vectors=25（入库前 20），chroma=1.5.9
+[PASS] 13 MinIO 已保存上传对象 — rag-uploads 对象数=5，命中对象=doc_7903152108/original.md
+[PASS] 14 QA SSE：skill / citation / npc 事件与 done — 事件=start,memory,skill,tool_call,tool_result,citation,token,npc,done；skill=年假计算；npc=HR 小助手 writeback_id=5；refs=5
+[PASS] 15 MySQL：skill_loads 与 npc_interactions 回写 — skill_loads=1 条，npc_interactions id=5 resolved=1 ticket_no=None
+[PASS] 16 审计日志 mcp.jsonl 新增记录 — mcp.jsonl 新增 1 行，最后一条 tool=kb_search container=rag-backend-off，docker logs 含 tool_audit
+[PASS] 17 MySQL：认证/消息留痕 — auth_events=16，messages=10
+[PASS] 18 全部 8 个容器 docker ps 为 healthy — 8/8 容器 healthy（含健康检查）
+[PASS] 19 镜像大小达标（前端<60/后端<500/检索<600MB） — rag-frontend:3.0=29.9MB(<60)；rag-backend:3.0=419.4MB(<500)；rag-retrieval:1.0=469.9MB(<600)
+
+合计：19/19 PASS

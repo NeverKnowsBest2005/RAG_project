@@ -1,0 +1,14 @@
+docker exec -e MYSQL_PWD=rootpass rag-mysql mysql -uroot -D rag -e 'SHOW TABLES;'
+共 14 张表: auth_events, document_versions, documents, ingest_jobs, memory_settings, messages, npc_gaps, npc_interactions, preferences, schema_meta, session_memories, sessions, skill_loads, users
+
+docker exec ... -e 'SELECT COUNT(*) ...'
+documents: 6
+sessions: 13
+skill_loads: 12
+npc_interactions: 7
+npc_gaps: 1
+messages: 28
+auth_events: 44
+
+GET http://127.0.0.1:8100/stats
+vectors=34 documents=6 chroma=1.5.9 embedding=hash-256

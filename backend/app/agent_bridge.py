@@ -208,6 +208,22 @@ def validate_npc_id(npc_id: str | None) -> None:
     NpcService.from_env().require(npc_id)
 
 
+def _retrieval_min_score() -> float:
+    """读取检索拒答阈值；缺省按接口规范使用 0.15。"""
+    raw = (os.getenv("RETRIEVAL_MIN_SCORE") or "").strip()
+    if not raw:
+        return 0.15
+    try:
+        value = float(raw)
+    except ValueError:
+        logger.warning("RETRIEVAL_MIN_SCORE 配置无效：%r，使用默认值 0.15", raw)
+        return 0.15
+    if not 0.0 <= value <= 1.0:
+        logger.warning("RETRIEVAL_MIN_SCORE 超出范围：%r，使用默认值 0.15", raw)
+        return 0.15
+    return value
+
+
 async def run_qa_v2(
     question: str,
     memory_context: Any,
@@ -220,6 +236,7 @@ async def run_qa_v2(
     """一次 v2 问答：Agent 负责记忆上下文、工具和引用，bridge 只做事件翻译。"""
     orchestrator = _orchestrator_v2()
     backend = tool_backend or _tool_backend()
+    min_score = _retrieval_min_score()
     ordinary_enabled = npc_enabled()
     # 契约 §7.5：只有调用方显式传入 npc_id 才走 NPC 人设与回写；
     # 不传时行为必须与第二阶段完全一致，不能默认落到 general。
@@ -240,6 +257,7 @@ async def run_qa_v2(
                 tool_backend=backend,
                 llm=_agent_llm(),
                 skill_auto=skill_auto,
+                min_score=min_score,
             )
         else:
             events = orchestrator.run_qa_v2(
@@ -249,6 +267,7 @@ async def run_qa_v2(
                 tool_backend=backend,
                 llm=_agent_llm(),
                 skill_auto=skill_auto,
+                min_score=min_score,
             )
     except Exception as exc:  # noqa: BLE001 - 参数/装配错误在开流前抛出
         raise _to_llm_error(exc) from exc

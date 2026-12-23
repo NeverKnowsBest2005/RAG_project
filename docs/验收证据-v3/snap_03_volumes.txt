@@ -1,0 +1,5 @@
+docker volume ls（rag-*）
+rag-chroma-data
+rag-minio-data
+rag-mysql-data
+rag-redis-data

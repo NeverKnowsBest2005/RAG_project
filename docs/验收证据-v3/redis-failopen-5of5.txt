@@ -1,0 +1,7 @@
+[PASS] 01 Redis 在线且 /health 正常 — status=ok cache={'backend': 'redis', 'status': 'ok', 'detail': 'redis://host.docker.internal:6379/0'}
+[PASS] 02 会话黑名单：logout 后旧 JWT 被拒且写入 Redis — me=200 logout=200 after=401 redis.exists=1
+[PASS] 03 停 Redis 后 /health 标记 degraded — status=degraded cache={'backend': 'redis', 'status': 'degraded', 'detail': 'Redis 不可达，已 fail-open：ConnectionError: Connection closed by server.'}
+[PASS] 04 Redis 离线时登录/登出 fail-open（进程内兜底） — login /me=200 logout=200 after=401
+[PASS] 05 Redis 重启后 /health 恢复 — status=ok cache={'backend': 'redis', 'status': 'ok', 'detail': 'redis://host.docker.internal:6379/0'}
+
+合计：5/5 PASS

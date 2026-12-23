@@ -69,6 +69,12 @@ def platform_env(**values: object):
     for clearer in (get_platform_settings, get_settings, get_upload_settings):
         clearer.cache_clear()
     try:
+        from app import cache as cache_mod
+
+        cache_mod.reset_cache_state()
+    except Exception:  # pragma: no cover - 仅测试环境兜底
+        pass
+    try:
         yield
     finally:
         for key, previous in saved.items():
@@ -78,6 +84,12 @@ def platform_env(**values: object):
                 os.environ[key] = previous
         for clearer in (get_platform_settings, get_settings, get_upload_settings):
             clearer.cache_clear()
+        try:
+            from app import cache as cache_mod
+
+            cache_mod.reset_cache_state()
+        except Exception:  # pragma: no cover
+            pass
 
 
 @pytest.fixture()

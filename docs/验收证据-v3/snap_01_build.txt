@@ -1,0 +1,29 @@
+PS> docker build --progress=plain -f deploy/backend.Dockerfile -t rag-backend:3.0 .
+#25 exporting manifest sha256:e1c6e47704f5fed7d459c044af9a5e52ba066aa369d7cd57ccfe9b4ddafec8ad done
+#25 exporting config sha256:c42d5ad9e756fd7ae44a483a1320662112f6c5a70a6ab43858b9e3bdd6d2f4c7 done
+#25 exporting attestation manifest sha256:930d268cc1e1bf99614a57236bc2e10e81b65e9b14b0b826aec03c95691f282d 0.0s done
+#25 exporting manifest list sha256:60d95cc958f6bbcfd1db22ec4beff6234d8c44dde035d8ef5256a20ff0a167c6
+#25 exporting manifest list sha256:60d95cc958f6bbcfd1db22ec4beff6234d8c44dde035d8ef5256a20ff0a167c6 0.0s done
+#25 naming to docker.io/library/rag-backend:3.0 done
+#25 unpacking to docker.io/library/rag-backend:3.0 0.0s done
+#25 DONE 0.2s
+
+PS> docker build --progress=plain -f deploy/retrieval.Dockerfile -t rag-retrieval:1.0 .
+#17 exporting manifest sha256:d27329f749481bb7d05c62f60f80e4f28d456cc33e139bda47a90eb96428f66b done
+#17 exporting config sha256:1faed2d7eacaae2f077c56fbc1be7a48adc513ec36dfff8077b3852c756a913f done
+#17 exporting attestation manifest sha256:8842b7f999c435ad6c202b6d1a516405b78b99cbed181ec4535a51c1f6a65659 0.0s done
+#17 exporting manifest list sha256:6cf72783c8e4fb33b8d552e12fba0abaaf7643044e403fdb861d7acf861a6190
+#17 exporting manifest list sha256:6cf72783c8e4fb33b8d552e12fba0abaaf7643044e403fdb861d7acf861a6190 0.0s done
+#17 naming to docker.io/library/rag-retrieval:1.0 done
+#17 unpacking to docker.io/library/rag-retrieval:1.0 0.0s done
+#17 DONE 0.2s
+
+PS> docker build --progress=plain -f deploy/frontend.Dockerfile -t rag-frontend:3.0 .
+#18 exporting manifest sha256:da542fdd74aa7ef1b21d748a36988e8fc4264cd2aee17953919264ea7a6fe5c2 done
+#18 exporting config sha256:b24057d4d6ed263278f74ee449e1881625508313847a00e9bdbb09637e212da8 done
+#18 exporting attestation manifest sha256:5dcc7e03a683b11bfab7362e3e756e2a1d9351bc113e39bbe755d2602d63a573 0.0s done
+#18 exporting manifest list sha256:05e2a9660332dc20b8d1840c1e3c3f403c9b61b1265c1c326aab774ab7dfde4a
+#18 exporting manifest list sha256:05e2a9660332dc20b8d1840c1e3c3f403c9b61b1265c1c326aab774ab7dfde4a 0.0s done
+#18 naming to docker.io/library/rag-frontend:3.0 done
+#18 unpacking to docker.io/library/rag-frontend:3.0 0.0s done
+#18 DONE 0.2s
