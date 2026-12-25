@@ -51,9 +51,9 @@ output
 **/*.md
 !requirements*.txt
 # retrieval 镜像需要知识库样例原文（根 .dockerignore 默认排除 markdown）
-!knowledge_base/**/*.md
-!knowledge_base/**/*.markdown
-!skills/**/SKILL.md
+!docs/knowledge_base/**/*.md
+!docs/knowledge_base/**/*.markdown
+!docs/skills/**/SKILL.md
 
 # 编辑器与系统垃圾
 .vscode

@@ -51,9 +51,9 @@ COPY --chown=10001:10001 memory ./memory
 COPY --chown=10001:10001 tools ./tools
 COPY --chown=10001:10001 services ./services
 COPY --chown=10001:10001 mcp_server ./mcp_server
-COPY --chown=10001:10001 knowledge_base ./knowledge_base
+COPY --chown=10001:10001 docs/knowledge_base ./docs/knowledge_base
 COPY --chown=10001:10001 npc ./npc
-COPY --chown=10001:10001 skills ./skills
+COPY --chown=10001:10001 docs/skills ./docs/skills
 
 RUN mkdir -p /app/data/uploads /app/data/audit \
     && chown -R 10001:10001 /app/data

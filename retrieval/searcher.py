@@ -9,7 +9,7 @@ result["hits"]   # 已按 score 降序，字段符合 docs/接口规范.md §9
 
 约定
 ----
-* `kb_dir` 可以省略：省略时读环境变量 `KB_DIR`，再缺省 `knowledge_base/sample`；
+* `kb_dir` 可以省略：省略时读环境变量 `KB_DIR`，再缺省 `docs/knowledge_base/sample`；
   传 `None` 与省略等价（**不会**静默返回空结果）。
 * 相对路径按**仓库根目录**解析，不依赖进程 cwd。
 * 检索失败（目录不存在、解析异常等）一律返回空 `hits`，**绝不抛异常** ——

@@ -31,7 +31,7 @@ result = execute_tool("kb_search", {"query": "年假", "top_k": 5})
                 "chunk_index": 3,
                 "score": 0.9564,
                 "text": "员工累计工作满 1 年不满 10 年的，享有带薪年假 5 个工作日；……",
-                "source_path": "knowledge_base/sample/01-员工手册-2024版.md",
+                "source_path": "docs/knowledge_base/sample/01-员工手册-2024版.md",
                 "start_line": 44
             }
         ],

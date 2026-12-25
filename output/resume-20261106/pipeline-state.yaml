@@ -15,7 +15,7 @@ stages:
     status: completed
     completed_at: 2026-11-06T13:08:00+08:00
     executor: doc-writer
-    output_path: stage1/final_draft.md
+    output_path: ../../docs/output/resume-20261106/stage1/final_draft.md
     genre: general
     expert_used: general-writer
     route_tag: general_writing

@@ -2,7 +2,7 @@
 
 与第二阶段 ``scripts/eval_retrieval.py`` 保持同一口径：
 - ``tests/fixtures/retrieval_questions_v2.json`` 的 30 题；相关性按 doc_name；
-- knowledge_base/sample 的 7 篇 active 文档（跳过文件名含“已废止”的旧版）；
+- docs/knowledge_base/sample 的 7 篇 active 文档（跳过文件名含“已废止”的旧版）；
 - 复用第二阶段 ``retrieval.hybrid.search_v2``（BM25-first + 向量兜底），不重写算法；
 - local 使用 PersistentClient + 临时 APP_DATA_DIR；server 调 rag-retrieval HTTP；
 - warm-up 后计时；server p95 包含 HTTP 往返。
@@ -190,7 +190,7 @@ def render_markdown(results: list[dict[str, Any]], *, questions_path: str, top_k
         "# 检索评测 v3（成员三）",
         "",
         f"> 真实运行：`python scripts/eval_retrieval_v3.py --questions {questions_path} --top-k {top_k}`",
-        "> 语料：`knowledge_base/sample` 的 7 篇 active 文档（跳过“已废止”）；30 题标注来自第二阶段 v2。",
+        "> 语料：`docs/knowledge_base/sample` 的 7 篇 active 文档（跳过“已废止”）；30 题标注来自第二阶段 v2。",
         "> 算法复用第二阶段 `retrieval.hybrid.search_v2`（BM25-first + 向量兜底），本阶段不重写算法。",
         "> hash-256 确定性向量；server 侧耗时包含 HTTP 往返；warm-up 2 次后计时。",
         "",
@@ -265,7 +265,7 @@ def render_markdown(results: list[dict[str, Any]], *, questions_path: str, top_k
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="成员三：Chroma Server 迁移后检索指标复测")
     parser.add_argument("--questions", default="tests/fixtures/retrieval_questions_v2.json")
-    parser.add_argument("--seed-dir", default="knowledge_base/sample")
+    parser.add_argument("--seed-dir", default="docs/knowledge_base/sample")
     parser.add_argument("--service-url", default=os.getenv("RETRIEVAL_SERVICE_URL", "http://localhost:8100"))
     parser.add_argument("--token", default=os.getenv("RETRIEVAL_SERVICE_TOKEN", ""))
     parser.add_argument("--top-k", type=int, default=5)

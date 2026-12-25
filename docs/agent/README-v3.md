@@ -47,7 +47,7 @@ run_npc_qa(
   "score": 0.3875,
   "tokens": 222,
   "truncated": false,
-  "source": "skills/annual-leave/SKILL.md"
+  "source": "docs/skills/annual-leave/SKILL.md"
 }
 ```
 
@@ -93,7 +93,7 @@ run_npc_qa(
 ## 文件
 
 - `agent/skills.py`：SKILL 加载/匹配/注入；
-- `skills/*/SKILL.md`：技能正文；
+- `docs/skills/*/SKILL.md`：技能正文；
 - `npc/agent.py`：NPC 事件包装；
 - `npc/service.py`：人设、回写、缺口；
 - `tools/audit.py`：工具审计（补容器/进程字段）；

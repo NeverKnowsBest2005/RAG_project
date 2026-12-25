@@ -214,8 +214,8 @@ Invoke-Docker -DockerArgs @("run", "-d", "--name", "rag-retrieval", "--restart",
     "--add-host", "host.docker.internal:host-gateway",
     "--env-file", $RetrievalEnv,
     "-p", "8100:8100",
-    "-v", "${RootPosix}/knowledge_base:/kb:ro",
-    "-v", "${RootPosix}/skills:/skills:ro",
+    "-v", "${RootPosix}/docs/knowledge_base:/kb:ro",
+    "-v", "${RootPosix}/docs/skills:/skills:ro",
     "-v", "${RootPosix}/data/uploads:/app/data/uploads:ro",
     "-e", "RETRIEVAL_ALLOWED_ROOTS=/app:/app/data/uploads:/kb:/skills",
     "rag-retrieval:1.0")
@@ -230,8 +230,8 @@ Invoke-Docker -DockerArgs @("run", "-d", "--name", "rag-backend", "--restart", "
     "-e", "CONTAINER_NAME=rag-backend",
     "-v", "${RootPosix}/data/uploads:/app/data/uploads",
     "-v", "${RootPosix}/data/audit:/app/data/audit",
-    "-v", "${RootPosix}/knowledge_base:/app/knowledge_base:ro",
-    "-v", "${RootPosix}/skills:/app/skills:ro",
+    "-v", "${RootPosix}/docs/knowledge_base:/app/docs/knowledge_base:ro",
+    "-v", "${RootPosix}/docs/skills:/app/docs/skills:ro",
     "rag-backend:3.0")
 
 Wait-Http -Url "http://localhost:8002/health" -Label "rag-backend" -Container "rag-backend"

@@ -115,7 +115,7 @@ def main() -> int:
 
     # D1：source_path 跟随 kb_dir
     with tempfile.TemporaryDirectory() as tmp:
-        source_doc = REPO_ROOT / "knowledge_base" / "sample" / "01-员工手册-2024版.md"
+        source_doc = REPO_ROOT / "docs" / "knowledge_base" / "sample" / "01-员工手册-2024版.md"
         target = Path(tmp) / "01-员工手册-2024版.md"
         target.write_text(source_doc.read_text(encoding="utf-8-sig"), encoding="utf-8")
         reset_cache()

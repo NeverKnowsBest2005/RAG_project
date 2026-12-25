@@ -7,7 +7,7 @@ chunk_id、locator 都与新版本一致，也避免 Chroma 目录格式/版本�
 用法（服务与 Chroma Server 已启动）::
 
     python scripts/repopulate_chroma.py --service-url http://localhost:8100 \
-        --token $RETRIEVAL_SERVICE_TOKEN --source knowledge_base/sample \
+        --token $RETRIEVAL_SERVICE_TOKEN --source docs/knowledge_base/sample \
         --kb-id sample_kb --reset
 """
 
@@ -57,7 +57,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="从 knowledge_base 原文重建 rag-retrieval 的 Chroma 索引")
     parser.add_argument("--service-url", default=os.getenv("RETRIEVAL_SERVICE_URL", "http://localhost:8100"))
     parser.add_argument("--token", default=os.getenv("RETRIEVAL_SERVICE_TOKEN", ""))
-    parser.add_argument("--source", default="knowledge_base/sample")
+    parser.add_argument("--source", default="docs/knowledge_base/sample")
     parser.add_argument("--kb-id", default="sample_kb")
     parser.add_argument("--department", default="public", help="原文 front matter 没有 department 时的缺省值")
     parser.add_argument("--reset", action="store_true", help="先按 /stats 的 doc_id 逐篇删除已有向量（幂等重建）")

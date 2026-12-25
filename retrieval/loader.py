@@ -4,7 +4,7 @@
 
 踩过的坑（见 `docs/给成员四-检查结果.md` D0/D3）：
 默认目录写成相对路径，而后端进程的工作目录是 `backend`，
-于是 `knowledge_base/sample` 解析不到，`load_kb()` 静默返回空字典，
+于是 `docs/knowledge_base/sample` 解析不到，`load_kb()` 静默返回空字典，
 表现为"服务一切正常，但任何问题都答'知识库中暂无相关信息'"。
 
 因此这里定死两条规则：
@@ -25,7 +25,7 @@ logger = logging.getLogger(__name__)
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 #: 默认知识库目录（相对仓库根）
-DEFAULT_KB_DIR = "knowledge_base/sample"
+DEFAULT_KB_DIR = "docs/knowledge_base/sample"
 
 #: 支持的文档后缀
 SUPPORTED_SUFFIXES = {".md", ".txt"}
@@ -36,7 +36,7 @@ _FRONT_MATTER = re.compile(r"\A---\s*\n(.*?)\n---\s*\n", re.DOTALL)
 def resolve_kb_dir(kb_dir: str | Path | None = None) -> Path:
     """把 `kb_dir` 解析成绝对路径。
 
-    优先级：**显式参数 > 环境变量 `KB_DIR` > 默认 `knowledge_base/sample`**。
+    优先级：**显式参数 > 环境变量 `KB_DIR` > 默认 `docs/knowledge_base/sample`**。
     相对路径按仓库根解析，而不是当前工作目录。
     """
     if isinstance(kb_dir, str) and not kb_dir.strip():

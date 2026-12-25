@@ -40,7 +40,7 @@ RUN pip install --no-index --find-links=/tmp/wheels -r requirements-retrieval.tx
 COPY --chown=app:app ingestion/ ./ingestion/
 COPY --chown=app:app retrieval/ ./retrieval/
 COPY --chown=app:app retrieval_service/ ./retrieval_service/
-COPY --chown=app:app knowledge_base/ ./knowledge_base/
+COPY --chown=app:app docs/knowledge_base/ ./docs/knowledge_base/
 
 USER app
 EXPOSE 8100

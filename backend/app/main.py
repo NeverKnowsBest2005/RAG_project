@@ -167,12 +167,16 @@ app.include_router(preferences_router)
 
 
 def _kb_loaded() -> bool:
-    """知识库是否已加载。
-
-    成员四的检索模块接入前：
-    - Mock 模式有内置示例知识，视为已加载（前端联调不受影响）；
-    - 真实模式没有索引，如实返回 False。
-    """
+    """远程知识库以实际向量数量为准。"""
+    from .retrieval_client import RetrievalClient, remote_enabled
+    cfg = get_settings()
+    if remote_enabled(cfg):
+        try:
+            client = RetrievalClient(cfg.retrieval_service_url, cfg.retrieval_service_token,
+                                     timeout=1, retries=0)
+            return int(client.stats()["vectors"]) > 0
+        except Exception:
+            return False
     return bool(get_settings().is_mock)
 
 
@@ -277,7 +281,7 @@ async def health() -> dict:
         "status": overall,
         "contract_version": CONTRACT_VERSION,
         "min_client_version": "2.1",
-        "kb_loaded": _kb_loaded(),
+        "kb_loaded": await asyncio.to_thread(_kb_loaded),
         "llm_reachable": _llm_reachable(),
         "mode": settings.mode,
         "database": database,

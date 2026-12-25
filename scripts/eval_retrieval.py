@@ -70,7 +70,7 @@ def evaluate(cases: list[dict[str, str]], data_dir: Path, mode: str) -> dict[str
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--questions", default=str(ROOT / "tests" / "fixtures" / "retrieval_questions_v2.json"))
-    parser.add_argument("--seed-dir", default=str(ROOT / "knowledge_base" / "sample"))
+    parser.add_argument("--seed-dir", default=str(ROOT / "docs" / "knowledge_base" / "sample"))
     parser.add_argument("--data-dir", default="")
     parser.add_argument("--json", default="")
     args = parser.parse_args()

@@ -1,0 +1,125 @@
+name: rag4
+x-app: &app
+  image: rag-backend:3.0
+  build: {context: ., dockerfile: deploy/backend.Dockerfile}
+  environment: &env
+    AUTH_MODE: "off"
+    RAG_RETRIEVE_FIRST: "1"
+    APP_DATA_DIR: /app/data
+    DB_BACKEND: mysql
+    MYSQL_HOST: mysql
+    MYSQL_DATABASE: rag
+    MYSQL_USER: rag
+    MYSQL_PASSWORD: ${DB_PASS:?}
+    STORAGE_BACKEND: s3
+    S3_ENDPOINT: http://minio:9000
+    S3_ACCESS_KEY: ragadmin
+    S3_SECRET_KEY: ${STORE_PASS:?}
+    S3_BUCKET: rag-uploads
+    RETRIEVAL_BACKEND: http
+    RETRIEVAL_SERVICE_URL: http://retrieval:8100
+    RETRIEVAL_SERVICE_TOKEN: ${SEARCH_TOKEN:?}
+    LLM_PROVIDER: openai
+    LLM_BASE_URL: http://llm:8080/v1
+    LLM_MODEL: qwen2.5:0.5b
+    LLM_API_KEY: local
+    LLM_TIMEOUT_SECONDS: 120
+  volumes:
+    - state:/app/data
+    - ./docs/skills:/app/docs/skills:ro
+    - ./docs/knowledge_base:/app/docs/knowledge_base:ro
+    - ./agent:/app/agent:ro
+    - ./backend/app:/app/backend/app:ro
+    - ./retrieval:/app/retrieval:ro
+    - ./deploy/phase4:/app/phase4:ro
+services:
+  mysql:
+    image: mysql:8.4
+    networks: [data]
+    environment: {MYSQL_DATABASE: rag, MYSQL_USER: rag, MYSQL_PASSWORD: "${DB_PASS}", MYSQL_ROOT_PASSWORD: "${ROOT_PASS:?}"}
+    volumes: [db:/var/lib/mysql, "./deploy/mysql/init:/docker-entrypoint-initdb.d:ro"]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1"]
+      interval: 3s
+      retries: 40
+  minio:
+    image: bitnamilegacy/minio:latest
+    networks: [data]
+    environment: {MINIO_ROOT_USER: ragadmin, MINIO_ROOT_PASSWORD: "${STORE_PASS}", MINIO_DEFAULT_BUCKETS: "rag-uploads,rag-exports"}
+    volumes: [objects:/bitnami/minio/data]
+  chroma:
+    image: chromadb/chroma:1.5.9
+    networks: [data]
+    volumes: [vectors:/data]
+  retrieval:
+    image: rag-retrieval:1.0
+    build: {context: ., dockerfile: deploy/retrieval.Dockerfile}
+    networks: [data, services]
+    depends_on: [chroma, minio]
+    env_file: deploy/env/retrieval.env.example
+    environment:
+      CHROMA_HOST: chroma
+      CHROMA_PORT: 8000
+      MINIO_ENDPOINT: minio:9000
+      MINIO_ACCESS_KEY: ragadmin
+      MINIO_SECRET_KEY: ${STORE_PASS}
+      RETRIEVAL_SERVICE_TOKEN: ${SEARCH_TOKEN}
+    volumes: ["./docs/knowledge_base:/app/docs/knowledge_base:ro", "state:/app/data:ro"]
+    restart: on-failure
+  backend:
+    <<: *app
+    networks: [web, services, data]
+    depends_on:
+      mysql: {condition: service_healthy}
+      retrieval: {condition: service_started}
+    restart: on-failure
+  frontend:
+    image: rag-frontend:3.0
+    build: {context: ., dockerfile: deploy/frontend.Dockerfile}
+    networks: [web]
+    depends_on: [backend]
+    ports: ["127.0.0.1:8080:80"]
+    env_file: deploy/env/frontend.env.example
+    environment: {BACKEND_HOST: backend, BACKEND_PORT: 8000, AUTH_MODE: "off", ENABLE_LDAP: "false", ENABLE_TOTP: "false"}
+  issues:
+    <<: *app
+    command: ["python", "-m", "uvicorn", "phase4.issues:app", "--host", "0.0.0.0", "--port", "8200"]
+    networks: [services, web]
+    ports: ["127.0.0.1:8200:8200"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8200/openapi.json')"]
+  model-init:
+    image: rag-backend:3.0
+    profiles: [setup]
+    user: "0:0"
+    healthcheck: {disable: true}
+    command: ["python", "/model.py"]
+    volumes: ["models:/models", "./deploy/phase4/model.py:/model.py:ro"]
+  llm:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    networks: [services]
+    command: ["-m", "/models/qwen.gguf", "--host", "0.0.0.0", "--port", "8080", "-c", "4096", "-t", "4", "--alias", "qwen2.5:0.5b"]
+    volumes: [models:/models:ro]
+  portainer:
+    image: portainer/portainer-ce:lts
+    networks: [management]
+    ports: ["127.0.0.1:9443:9443"]
+    command: ["-H", "unix:///var/run/docker.sock", "--admin-password-file", "/run/secrets/admin"]
+    secrets: [admin]
+    volumes: [monitor:/data, "/var/run/docker.sock:/var/run/docker.sock"]
+secrets:
+  admin: {file: .env.portainer}
+networks:
+  web: {}
+  services: {internal: true}
+  data: {internal: true}
+  management: {}
+volumes:
+  db: {}
+  objects: {}
+  vectors: {}
+  state: {}
+  models: {}
+  monitor: {}
+
+

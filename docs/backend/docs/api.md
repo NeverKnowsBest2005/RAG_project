@@ -490,7 +490,7 @@ async for chunk in stream_chat(messages, tools=my_tools, tool_choice="auto"):
 
 - 未配置 `LLM_API_KEY`（或 `FORCE_MOCK=true`）时自动进入 Mock 模式；
 - 接口协议、事件名、字段结构与真实模式**完全一致**，前端/Agent 可先联调；
-- Mock 返回的 `citation` 是**示例数据**（`knowledge_base/sample/...` 占位路径），只用于演示引用卡片渲染，**不代表真实知识库**；验收时必须用真实后端 + 检索模块；
+- Mock 返回的 `citation` 是**示例数据**（`docs/knowledge_base/sample/...` 占位路径），只用于演示引用卡片渲染，**不代表真实知识库**；验收时必须用真实后端 + 检索模块；
 - Mock 答案与示例引用都带 `[1][2]` 标记，便于前端把"正文标记 ↔ 引用卡片"先对上。
 
 ---

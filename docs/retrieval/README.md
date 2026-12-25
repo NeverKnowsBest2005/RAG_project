@@ -26,7 +26,7 @@ for hit in result["hits"]:
             "chunk_index": 3,
             "score":       0.9564,
             "text":        "员工累计工作满 1 年不满 10 年的，享有带薪年假 5 个工作日；……",
-            "source_path": "knowledge_base/sample/01-员工手册-2024版.md",
+            "source_path": "docs/knowledge_base/sample/01-员工手册-2024版.md",
             "start_line":  44
         }
     ],
@@ -61,18 +61,18 @@ ingestion/
 
 ## 3. 知识库目录怎么定
 
-优先级：**显式参数 > 环境变量 `KB_DIR` > 默认 `knowledge_base/sample`**。
+优先级：**显式参数 > 环境变量 `KB_DIR` > 默认 `docs/knowledge_base/sample`**。
 
 ```python
 search("年假")                                  # 用 KB_DIR 或默认
-search("年假", kb_dir="knowledge_base/sample")  # 显式指定
+search("年假", kb_dir="docs/knowledge_base/sample")  # 显式指定
 search("年假", kb_dir=None)                     # 与省略等价
 ```
 
 两条硬规则（都踩过坑，见 [检查结果](../docs/给成员四-检查结果.md)）：
 
 1. **相对路径按仓库根目录解析，不依赖进程 cwd。**
-   后端是从 `backend` 启动的；如果按 cwd 解析，`knowledge_base/sample`
+   后端是从 `backend` 启动的；如果按 cwd 解析，`docs/knowledge_base/sample`
    会找不到，索引为空，表现是"服务正常但永远答'知识库中暂无相关信息'"。
 2. **目录不存在时打 WARNING，不静默返回空。**
    静默失败是这类 bug 最难排查的原因。
@@ -157,7 +157,7 @@ score = Σ idf(t) · tf·(k1+1) / (tf + k1·(1 - b + b·|d|/avgdl))
 
 ## 7. 怎么加文档 / 换库
 
-**加文档**：把 `.md` / `.txt` 放进 `knowledge_base/sample/`，
+**加文档**：把 `.md` / `.txt` 放进 `docs/knowledge_base/sample/`，
 记得写 front matter：
 
 ```markdown

@@ -92,7 +92,7 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--data-dir", default=str(ROOT / "data"))
     parser.add_argument("--db", default="")
-    parser.add_argument("--seed-dir", default=str(ROOT / "knowledge_base" / "sample"))
+    parser.add_argument("--seed-dir", default=str(ROOT / "docs" / "knowledge_base" / "sample"))
     parser.add_argument("--limit", type=int, default=500)
     parser.add_argument("--no-seed", action="store_true")
     args = parser.parse_args()

@@ -153,7 +153,7 @@ start（backend 发）
       "doc_name": "员工手册.pdf",
       "chunk_index": 3,
       "score": 0.83,
-      "source_path": "knowledge_base/sample/员工手册.pdf",
+      "source_path": "docs/knowledge_base/sample/员工手册.pdf",
       "start_line": null,
       "end_line": null,
       "page_no": 7,

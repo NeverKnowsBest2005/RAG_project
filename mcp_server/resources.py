@@ -77,7 +77,7 @@ def list_resource_templates() -> list[dict[str, Any]]:
         {
             "uriTemplate": SKILL_TEMPLATE,
             "name": "SKILL 技能",
-            "description": "读取 skills/{name}/SKILL.md 原文",
+            "description": "读取 docs/skills/{name}/SKILL.md 原文",
             "mimeType": "text/markdown",
         },
     ]

@@ -24,12 +24,13 @@ class FakeProvider:
 
 class SkillTests(unittest.TestCase):
     def setUp(self):
-        self.loader = SkillLoader(ROOT / "skills")
+        self.loader = SkillLoader(ROOT / "docs" / "skills")
 
-    def test_three_skills_loaded(self):
+    def test_skills_loaded(self):
+        self.assertEqual(self.loader.best("知识库接入规范").name, "kb-onboarding")
         self.assertEqual(
             {skill.name for skill in self.loader.skills},
-            {"annual-leave", "expense-precheck", "npc-handoff"},
+            {"annual-leave", "expense-precheck", "npc-handoff", "kb-onboarding"},
         )
 
     def test_annual_leave_match(self):
@@ -39,7 +40,7 @@ class SkillTests(unittest.TestCase):
         self.assertGreaterEqual(match.score, 0.35)
         self.assertIn("年假", match.matched_keywords)
         self.assertFalse(match.truncated)
-        self.assertEqual(match.source, "skills/annual-leave/SKILL.md")
+        self.assertEqual(match.source, "docs/skills/annual-leave/SKILL.md")
 
     def test_expense_match(self):
         match = self.loader.best("报销需要哪些材料？")

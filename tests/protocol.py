@@ -135,7 +135,7 @@ FIXTURES_DIR = TESTS_DIR / "fixtures"
 
 #: 知识库唯一事实来源。产品示例库、检索模块、测试基线**共用这一份**，
 #: 避免"产品放一份、测试放一份"然后两边慢慢漂移。
-KB_DIR = REPO_ROOT / "knowledge_base" / "sample"
+KB_DIR = REPO_ROOT / "docs" / "knowledge_base" / "sample"
 
 QUESTIONS_PATH = FIXTURES_DIR / "questions.yaml"
 

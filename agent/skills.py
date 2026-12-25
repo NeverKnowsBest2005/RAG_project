@@ -1,6 +1,6 @@
 """SKILL 加载、匹配、注入与 MCP 工具适配。
 
-SKILL 以 ``skills/*/SKILL.md`` 为唯一来源，YAML frontmatter 描述元数据，
+SKILL 以 ``docs/skills/*/SKILL.md`` 为唯一来源，YAML frontmatter 描述元数据，
 正文是给模型的可选规则。匹配必须可解释：keyword_hit / domain_hit /
 explicit_request / vector_hit 四项各自保留，日志里能看出为什么选中。
 """
@@ -22,7 +22,7 @@ from memory.context import estimate_tokens
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_SKILLS_DIR = "skills"
+DEFAULT_SKILLS_DIR = "docs/skills"
 DEFAULT_INJECTION_TOKENS = 800
 DEFAULT_MATCH_THRESHOLD = 0.35
 FRONTMATTER_RE = re.compile(r"^\s*---\s*\n(.*?)\n---\s*\n?(.*)$", re.S)
@@ -192,7 +192,7 @@ class SkillLoader:
             keywords=_as_list(metadata.get("keywords")),
             allowed_tools=_as_list(metadata.get("allowed_tools")),
             content=content,
-            source=f"skills/{path.parent.name}/SKILL.md",
+            source=f"docs/skills/{path.parent.name}/SKILL.md",
         )
 
     @property

@@ -165,7 +165,7 @@ docker exec rag-minio sh -c "/opt/bitnami/minio-client/bin/mc alias set local ht
 echo "[start] 应用容器"
 docker run -d --name rag-retrieval --restart unless-stopped --add-host host.docker.internal:host-gateway \
   --env-file "${ENV_DIR}/retrieval.env" -p 8100:8100 \
-  -v "${ROOT}/knowledge_base:/kb:ro" -v "${ROOT}/skills:/skills:ro" -v "${ROOT}/data/uploads:/app/data/uploads:ro" \
+  -v "${ROOT}/docs/knowledge_base:/kb:ro" -v "${ROOT}/docs/skills:/skills:ro" -v "${ROOT}/data/uploads:/app/data/uploads:ro" \
   -e RETRIEVAL_ALLOWED_ROOTS=/app:/app/data/uploads:/kb:/skills rag-retrieval:1.0 >/dev/null
 wait_http "http://localhost:8100/health" "rag-retrieval" rag-retrieval
 
@@ -173,7 +173,7 @@ docker run -d --name rag-backend --restart unless-stopped --add-host host.docker
   --env-file "${ENV_DIR}/backend.env" -p 8002:8000 \
   -e APP_DATA_DIR=/app/data -e CONTAINER_NAME=rag-backend \
   -v "${ROOT}/data/uploads:/app/data/uploads" -v "${ROOT}/data/audit:/app/data/audit" \
-  -v "${ROOT}/knowledge_base:/app/knowledge_base:ro" -v "${ROOT}/skills:/app/skills:ro" \
+  -v "${ROOT}/docs/knowledge_base:/app/docs/knowledge_base:ro" -v "${ROOT}/docs/skills:/app/docs/skills:ro" \
   rag-backend:3.0 >/dev/null
 wait_http "http://localhost:8002/health" "rag-backend" rag-backend
 
