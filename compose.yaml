@@ -27,6 +27,7 @@ x-app: &app
     - ./docs/knowledge_base:/app/docs/knowledge_base:ro
     - ./agent:/app/agent:ro
     - ./tools:/app/tools:ro
+    - ./mcp_server:/app/mcp_server:ro
     - ./backend/app:/app/backend/app:ro
     - ./retrieval:/app/retrieval:ro
     - ./deploy/phase4:/app/phase4:ro

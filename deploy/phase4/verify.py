@@ -25,6 +25,7 @@ def post(url, **payload):
 
 
 for question, expected, numbers in cases:
+    expected = client.get(web + "/api/documents/" + expected).raise_for_status().json()["doc_id"]
     result, ms = post(web + "/api/chat", question=question, stream=False, top_k=3)
     refs = result["refs"]
     rows.append(dict(question=question, expected=expected, elapsed_ms=ms,

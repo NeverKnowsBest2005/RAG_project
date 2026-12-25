@@ -249,9 +249,10 @@ def _can_see(user: AuthUser, document: dict[str, Any]) -> bool:
     }
 
 
-def _doc_or_404(doc_id: str, user: AuthUser) -> dict[str, Any] | JSONResponse:
+def _doc_or_404(doc_id: str, user: AuthUser, *, read_only: bool = False) -> dict[str, Any] | JSONResponse:
     db.init_db()
-    document = db.get_document(doc_id)
+    from ..sample_docs import resolve_document
+    document = resolve_document(doc_id) if read_only else db.get_document(doc_id)
     if (
         document is None
         or document["deleted_at"]
@@ -305,9 +306,10 @@ async def list_documents_api(
 async def get_document_api(
     doc_id: str, user: AuthUser = Depends(current_user)
 ) -> JSONResponse:
-    document = _doc_or_404(doc_id, user)
+    document = _doc_or_404(doc_id, user, read_only=True)
     if isinstance(document, JSONResponse):
         return document
+    doc_id = document["doc_id"]
     job = db.get_latest_job(doc_id)
     payload = _payload(document, job)
     if job is not None:
@@ -381,9 +383,10 @@ async def get_document_content(
     page: int | None = Query(None, ge=1),
     user: AuthUser = Depends(current_user),
 ) -> JSONResponse:
-    document = _doc_or_404(doc_id, user)
+    document = _doc_or_404(doc_id, user, read_only=True)
     if isinstance(document, JSONResponse):
         return document
+    doc_id = document["doc_id"]
     if document["status"] != "ready":
         return _error(409, "DOC_NOT_READY", "文档尚未完成入库，暂不能读取原文")
 
@@ -466,9 +469,10 @@ def _render_content(
 async def get_document_file(
     doc_id: str, user: AuthUser = Depends(current_user)
 ) -> Response:
-    document = _doc_or_404(doc_id, user)
+    document = _doc_or_404(doc_id, user, read_only=True)
     if isinstance(document, JSONResponse):
         return document
+    doc_id = document["doc_id"]
     if document["status"] != "ready":
         return _error(409, "DOC_NOT_READY", "文档尚未完成入库，暂不能预览原文件")
 

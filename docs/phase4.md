@@ -29,7 +29,28 @@ docker compose --env-file .env.phase4 stop
 - [问答](http://127.0.0.1:8080/) 通过 Nginx 转发至 FastAPI。web 网络包含前端、后端、Issue 网关。services 内部网络连接后端、Issue 网关、检索与模型。
 - data 为内部网络，仅后端、检索、MySQL、MinIO、ChromaDB 加入。数据库、对象存储、向量库和模型均无宿主机发布端口。MySQL 保存业务数据，MinIO 保存上传对象。MCP 工单沿用项目 SQLite，位于 state 卷。
 - [Portainer](https://127.0.0.1:9443/) 使用单独的 management 网络和自签名证书。账号 admin，初始密码在根目录 .env.portainer。实测 primary 环境在线，能列出全部 9 个服务容器。Docker socket 赋予它宿主机容器管理权限，切勿对外开放。
-- 本配置仅用于本机公开测试数据，AUTH_MODE=off，使用统一演示身份。未连接外部 GitHub 或 GitLab，也没有向外部平台发送评论。
+- 本配置仅用于本机公开测试数据，AUTH_MODE=off，使用统一演示身份。外部 GitHub 监听器独立运行，见下节。
+
+## GitHub Issues
+
+Windows 宿主机上的监听器每 60 秒查询一次 [RAG_project 的公开 Issues](https://github.com/NeverKnowsBest2005/RAG_project/issues)，无需开放入站端口。仅处理 NeverKnowsBest2005 在打开的 Issue 标题、正文或评论中写入的 `@机器人`。示例为 `@机器人 年假申请须提前几个工作日？`。跳过 PR、其他用户和机器人自己的回复。每条 Issue 正文或评论最多触发一次，追问请新增评论。
+
+监听器使用本机 Git Credential Manager 已登录的仓库所有者身份，或进程环境变量 RAG_GITHUB_TOKEN。凭据不传入容器。GitHub 评论显示为所有者发布。问题会进入本机工单系统，模型可能产生费用。公开回复只摘录与 main 分支公开样例文件及行号核对一致的内容，不直接发布模型自由生成的文本。未命中则提示补充信息。
+
+在项目根目录执行。启动命令会开启公开回写，仅限已获授权的账号使用。
+
+```powershell
+# 只读检查
+python deploy/phase4/github_bridge.py
+# 启动后台监听，机器重启或重新登录后需再次执行
+powershell -NoProfile -ExecutionPolicy Bypass -File deploy/phase4/github.ps1
+# 查看轮询记录
+Get-Content data/github-bridge/bridge.log -Tail 10
+# 停止监听
+powershell -NoProfile -ExecutionPolicy Bypass -File deploy/phase4/github.ps1 -Stop
+```
+
+首次扫描最近一天有更新的开放 Issue，后续从上次成功时间往前两分钟扫描。请保留 data/github-bridge 下的去重记录。停止 Compose 前应同时停止监听器。
 
 ## Issue 与 MCP
 
@@ -45,6 +66,8 @@ Invoke-RestMethod "http://127.0.0.1:8200/issues/$($r.ticket.ticket_id)"
 网关通过 stdio 启动仓库的 MCP Server，完成初始化并调用 ticket_create、kb_search 和 ticket_query。只有该入口收到包含 @机器人 的新 Issue 才会触发回答。回复写入 resolution，状态留在 in_progress 供人工复核。低于 0.35 的结果不作为回答依据。模型不可用时返回标明来源的摘录。询问“知识库接入规范”时直接返回[规范正文](skills/kb-onboarding/SKILL.md)，避免模型改写流程。
 
 ## 实测记录
+
+更新后，`-Seed` 通过文档上传接口导入有效样例，按文件内容去重。原文存入 MinIO，MySQL 记录文档和任务，检索服务建立索引。旧引用通过样例文件的 SHA-256 匹配公开文档，仅用于读取。以下为迁移前的历史测试数据。
 
 [逐题结果](phase4-results.json) 记录了答案、引用行号、分块、分数、排名和耗时。7 份有效样例生成 287 个向量，跳过 1 份废止手册。使用 hash-256 和混合检索。样例通过检索服务直接入库，未经过前端上传。查看远程索引请以检索服务 /stats 为准，后端 /health 的 vector_store 描述本地备用实现。
 

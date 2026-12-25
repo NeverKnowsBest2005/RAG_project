@@ -257,6 +257,18 @@ class AgentV2Tests(unittest.TestCase):
         self.assertEqual(names(events)[-1], "done")
         self.assertEqual(events[-1].data["finish_reason"], "stop")
 
+    def test_skipped_search_discards_stale_citations(self):
+        history = [{"role": "assistant", "content": "上轮资料 [16]", "message_id": "a-1"}]
+        llm = FakeLLM([FakeMessage(content="旧答案 [2][16]"), FakeMessage(content="新答案 [1]")])
+        provider = FakeProvider()
+        events = collect("公司有什么福利吗", memory_context(question_history=history), llm, provider)
+        self.assertEqual(provider.calls[0][0], "kb_search")
+        self.assertIn("citation", names(events))
+        self.assertNotIn("error", names(events))
+        self.assertNotIn("[16]", str(llm.chat_calls))
+        self.assertNotIn("旧答案", joined(events))
+        self.assertIn("[1]", joined(events))
+
     def test_unverified_citation_emits_nonfatal_error(self):
         llm = FakeLLM(
             [

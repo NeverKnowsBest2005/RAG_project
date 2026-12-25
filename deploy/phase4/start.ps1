@@ -24,8 +24,7 @@ try {
     Invoke-Stack run --rm model-init
     Invoke-Stack up -d --wait --wait-timeout 180
     if ($Seed) {
-        Invoke-Stack cp scripts/repopulate_chroma.py backend:/tmp/seed.py
-        Invoke-Stack exec -T backend python /tmp/seed.py --skip-retired --kb-id default --out /tmp/seed.json
+        Invoke-Stack exec -T backend python -m phase4.seed
     }
     Invoke-Stack ps
 } finally { Pop-Location }

@@ -19,6 +19,7 @@ from agent.prompts_v2 import (
 )
 from agent.skills import SkillLoader, SkillMatch, SkillToolProvider
 from agent.tool_router import (
+    KB_MARKERS,
     DefaultToolProvider,
     ToolProvider,
     ToolRouter,
@@ -489,7 +490,13 @@ def _run_qa_v2_events(
             and (item.get("function") or {}).get("name") in allowed
         ]
 
-    messages = built.messages
+    # Citation IDs are scoped to one turn. Keep stored history intact.
+    messages = [
+        {**m, "content": re.sub(r"\[\d+\]", "", m["content"])}
+        if m.get("role") == "assistant" and isinstance(m.get("content"), str)
+        else m
+        for m in built.messages
+    ]
     citations = CitationBookV2()
     citations.skill = skill_used
     usage: dict[str, int] = {}
@@ -519,10 +526,11 @@ def _run_qa_v2_events(
 
     # Small local models cannot reliably select tools. Keep the normal router,
     # allowlist, score threshold and citation events for deterministic retrieval.
+    can_search = any(s.get("function", {}).get("name") == "kb_search" for s in schemas)
     retrieve_first = (
         os.getenv("RAG_RETRIEVE_FIRST") == "1"
         and not is_ticket_intent(intent.kind)
-        and any(s.get("function", {}).get("name") == "kb_search" for s in schemas)
+        and can_search
     )
     for iteration in range(MAX_TOOL_ITERATIONS):
         if retrieve_first:
@@ -533,8 +541,23 @@ def _run_qa_v2_events(
         _merge_usage(usage, msg)
         raw_calls = list(getattr(msg, "tool_calls", None) or [])
 
+        # A direct draft without current evidence must not reach the UI.
+        draft = _clean(getattr(msg, "content", ""))
+        needs_evidence = intent.kind == "kb" or (
+            intent.kind == "general" and _citations_in_answer(draft)
+        )
+        if not raw_calls and not kb_attempted and can_search and needs_evidence:
+            queries = [rewritten_question or question]
+            topics = [word for word in KB_MARKERS if word in question]
+            if topics:
+                queries.append(" ".join(topics))
+            for query in dict.fromkeys(queries):
+                fn = SimpleNamespace(name="kb_search", arguments={"query": query, "top_k": top_k})
+                raw_calls.append(SimpleNamespace(function=fn))
+            msg = SimpleNamespace(content="")
+
         if not raw_calls:
-            answer = _clean(getattr(msg, "content", ""))
+            answer = draft
             break
 
         tool_attempted = True

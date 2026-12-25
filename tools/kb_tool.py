@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import time
 from pathlib import Path
 from typing import Any
@@ -35,7 +34,7 @@ def _lookup_doc_id(doc_name: str, kb_id: str | None) -> str | None:
     if not doc_name:
         return None
     try:
-        from backend.app.db import list_documents
+        from backend.app.db_factory import list_documents
 
         items, _ = list_documents(
             kb_id=kb_id if kb_id and kb_id != "default" else None,
@@ -54,7 +53,7 @@ def _lookup_doc_mime(doc_name: str, kb_id: str | None) -> str | None:
     if not doc_name:
         return None
     try:
-        from backend.app.db import list_documents
+        from backend.app.db_factory import list_documents
 
         items, _ = list_documents(
             kb_id=kb_id if kb_id and kb_id != "default" else None,
@@ -293,25 +292,6 @@ def _document_payload(document: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _public_sample(doc_id: str):
-    """Only the bundled active demo documents, never a caller-supplied path."""
-    root = Path(__file__).resolve().parents[1] / "docs/knowledge_base/sample"
-    for path in root.glob("*.md"):
-        if path.is_symlink() or "已废止" in path.name:
-            continue
-        lines = path.read_text(encoding="utf-8-sig").splitlines()
-        if not lines or lines[0] != "---" or "---" not in lines[1:]:
-            continue
-        header = lines[1:lines.index("---", 1)]
-        if f"doc_id: {doc_id}" in header and "status: active" in header:
-            return {"doc_id": doc_id, "doc_name": path.name, "status": "ready",
-                    "chunk_count": len(lines)}, [
-                {"text": line, "start_line": n, "end_line": n}
-                for n, line in enumerate(lines, 1)
-            ]
-    return None, []
-
-
 def _kb_get_document(args: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     doc_id = str(args["doc_id"]).strip()
     if not doc_id:
@@ -319,15 +299,14 @@ def _kb_get_document(args: dict[str, Any], context: dict[str, Any]) -> dict[str,
 
     try:
         from backend.app.config import get_upload_settings
-        from backend.app.db import get_document, init_db
+        from backend.app.db_factory import init_db
+        from backend.app.sample_docs import resolve_document
     except Exception as exc:
         raise ToolError("KB_UNAVAILABLE", "文档服务不可用") from exc
 
     init_db()
-    document = get_document(doc_id)
+    document = resolve_document(doc_id)
     chunks: list[dict[str, Any]] = []
-    if document is None and os.getenv("READ_PUBLIC_SAMPLES") == "1" and os.getenv("AUTH_MODE") == "off":
-        document, chunks = _public_sample(doc_id)
     if document is None or document.get("deleted_at"):
         raise ToolError("DOC_NOT_FOUND", f"文档不存在：{doc_id}")
     if document.get("status") != "ready":
@@ -337,14 +316,28 @@ def _kb_get_document(args: dict[str, Any], context: dict[str, Any]) -> dict[str,
         )
 
     settings = get_upload_settings()
+    doc_id = document["doc_id"]
     chunks_path = settings.data_dir / "chunks" / f"{doc_id}.json"
-    if not chunks and chunks_path.exists():
+    if chunks_path.exists():
         try:
             loaded = json.loads(chunks_path.read_text(encoding="utf-8"))
             if isinstance(loaded, list):
                 chunks = [item for item in loaded if isinstance(item, dict)]
         except Exception:
             logger.exception("读取 chunk 文件失败：%s", chunks_path)
+
+    if not chunks and document["doc_name"].lower().endswith(".md"):
+        from backend.app.object_store import get_storage, original_key
+        key = original_key(doc_id)
+        if key:
+            path, temporary = get_storage().materialize(key)
+            try:
+                lines = path.read_text(encoding="utf-8-sig", errors="replace").splitlines()
+                chunks = [{"text": line, "start_line": n, "end_line": n}
+                          for n, line in enumerate(lines, 1)]
+            finally:
+                if temporary:
+                    path.unlink(missing_ok=True)
 
     start_line = args.get("start_line")
     end_line = args.get("end_line")

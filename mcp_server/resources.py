@@ -29,7 +29,7 @@ def _parse_skill_name(uri: str) -> str | None:
 def list_resources(limit: int = 50) -> list[dict[str, Any]]:
     resources: list[dict[str, Any]] = []
     try:
-        from backend.app.db import init_db, list_documents
+        from backend.app.db_factory import init_db, list_documents
 
         init_db()
         items, _ = list_documents(status="ready", limit=max(1, min(limit, 200)), offset=0)
