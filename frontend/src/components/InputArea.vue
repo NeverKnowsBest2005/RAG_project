@@ -40,8 +40,8 @@ const handleSend = () => {
       <textarea
         v-model="text"
         class="input-textarea"
-        placeholder="请输入您的问题，回车发送，Shift+Enter 换行"
-        rows="3"
+        placeholder="向知识库提问…"
+        rows="2"
         :disabled="disabled"
         @keydown="handleKeydown"
       ></textarea>
@@ -149,4 +149,11 @@ const handleSend = () => {
   color: var(--color-text-muted);
   text-align: right;
 }
+
+.input-area {width:min(100%,968px);margin:0 auto;padding:10px 20px 14px;border:0}
+.input-box {border:1px solid #d6dfeb;box-shadow:0 4px 20px #2437610d;border-radius:18px;padding:8px;align-items:center}
+.input-box:focus-within {border-color:#6896fa;box-shadow:0 0 0 3px #eff5ff}
+.input-textarea,.input-textarea:focus {min-width:0;border:0;background:white;box-shadow:none;padding:6px 10px;font-size:15px}
+.send-btn {border-radius:12px}
+.input-hint {text-align:center}
 </style>

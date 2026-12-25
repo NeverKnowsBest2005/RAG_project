@@ -231,6 +231,19 @@ class AgentV2Tests(unittest.TestCase):
         self.assertEqual(events[-1].data["finish_reason"], "stop")
         self.assertIn("病假", joined(events))
 
+    def test_top_k_only_applies_to_search(self):
+        for extra in ({}, {"top_k": 2}):
+            provider = FakeProvider()
+            llm = FakeLLM([
+                FakeMessage(tool_calls=[tool_call(args={"query": "年假"})]),
+                FakeMessage(tool_calls=[tool_call("c-002", "kb_get_document",
+                                                  {"doc_id": "HR-001", **extra})]),
+                FakeMessage(content="见手册 [1]"),
+            ])
+            collect("公司的年假是如何安排的", memory_context(), llm, provider, top_k=3)
+            self.assertEqual(provider.calls[0][1]["top_k"], 3)
+            self.assertEqual(provider.calls[1][1], {"doc_id": "HR-001"})
+
     def test_no_answer_does_not_emit_citation(self):
         llm = FakeLLM(
             [

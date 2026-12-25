@@ -565,8 +565,10 @@ def _run_qa_v2_events(
                     rewritten_question=rewritten_question,
                     original_question=question,
                 )
-                if name in {"kb_search", "kb_get_document"}:
+                if name == "kb_search":
                     args.setdefault("top_k", top_k)
+                elif name == "kb_get_document":
+                    args.pop("top_k", None)
             except Exception as exc:
                 message = str(exc) or "工具参数不合法"
                 messages.append(_tool_error_message(call_id, name, "TOOL_ARG_INVALID", message))

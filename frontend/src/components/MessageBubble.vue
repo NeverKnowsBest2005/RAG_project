@@ -212,6 +212,7 @@ function handleCitationClick(event) {
 
 <AgentExecution
   v-if="showAgentExecution"
+  :default-expanded="false"
   :skills="message.agentSkills || []"
   :tools="message.agentTools || []"
   :show-skills="enableSkill"
@@ -291,17 +292,6 @@ function handleCitationClick(event) {
   本轮未收到 NPC 回写确认事件。
 </div>
 
-<div
-  v-if="
-    enableSkill &&
-    message.agentSummary?.tokensSaved > 0
-  "
-  class="memory-notice"
->
-  后端报告节省
-  {{ message.agentSummary.tokensSaved }}
-  tokens
-</div>
 
 <template v-if="enableNpc">
   <NpcWriteback

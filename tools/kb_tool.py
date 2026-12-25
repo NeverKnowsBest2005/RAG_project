@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -292,6 +293,25 @@ def _document_payload(document: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _public_sample(doc_id: str):
+    """Only the bundled active demo documents, never a caller-supplied path."""
+    root = Path(__file__).resolve().parents[1] / "docs/knowledge_base/sample"
+    for path in root.glob("*.md"):
+        if path.is_symlink() or "已废止" in path.name:
+            continue
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+        if not lines or lines[0] != "---" or "---" not in lines[1:]:
+            continue
+        header = lines[1:lines.index("---", 1)]
+        if f"doc_id: {doc_id}" in header and "status: active" in header:
+            return {"doc_id": doc_id, "doc_name": path.name, "status": "ready",
+                    "chunk_count": len(lines)}, [
+                {"text": line, "start_line": n, "end_line": n}
+                for n, line in enumerate(lines, 1)
+            ]
+    return None, []
+
+
 def _kb_get_document(args: dict[str, Any], context: dict[str, Any]) -> dict[str, Any]:
     doc_id = str(args["doc_id"]).strip()
     if not doc_id:
@@ -305,6 +325,9 @@ def _kb_get_document(args: dict[str, Any], context: dict[str, Any]) -> dict[str,
 
     init_db()
     document = get_document(doc_id)
+    chunks: list[dict[str, Any]] = []
+    if document is None and os.getenv("READ_PUBLIC_SAMPLES") == "1" and os.getenv("AUTH_MODE") == "off":
+        document, chunks = _public_sample(doc_id)
     if document is None or document.get("deleted_at"):
         raise ToolError("DOC_NOT_FOUND", f"文档不存在：{doc_id}")
     if document.get("status") != "ready":
@@ -315,8 +338,7 @@ def _kb_get_document(args: dict[str, Any], context: dict[str, Any]) -> dict[str,
 
     settings = get_upload_settings()
     chunks_path = settings.data_dir / "chunks" / f"{doc_id}.json"
-    chunks: list[dict[str, Any]] = []
-    if chunks_path.exists():
+    if not chunks and chunks_path.exists():
         try:
             loaded = json.loads(chunks_path.read_text(encoding="utf-8"))
             if isinstance(loaded, list):

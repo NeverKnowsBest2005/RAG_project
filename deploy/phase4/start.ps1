@@ -1,11 +1,16 @@
-param([switch]$Build, [switch]$Seed)
+param([switch]$Build, [switch]$Seed, [switch]$LocalModel)
 $ErrorActionPreference = 'Stop'
 Push-Location (Join-Path $PSScriptRoot '../..')
 function Invoke-Stack {
-    docker compose --env-file .env.phase4 @args
+    $files = @('-f', 'compose.yaml')
+    if ($LocalModel) { $files += @('-f', 'compose.local.yaml') }
+    docker compose --env-file .env.phase4 @files @args
     if ($LASTEXITCODE -ne 0) { throw "Compose failed: $args" }
 }
 try {
+    if (!(Test-Path backend/.env -PathType Leaf)) {
+        throw 'Create backend/.env from backend/.env.example before starting.'
+    }
     if (!(Test-Path .env.phase4)) {
         $lines = foreach ($key in 'DB_PASS','ROOT_PASS','STORE_PASS','SEARCH_TOKEN') {
             "$key=" + [guid]::NewGuid().ToString('N')

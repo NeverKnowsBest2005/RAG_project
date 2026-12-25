@@ -25,7 +25,7 @@ PRESETS: dict[str, ProviderPreset] = {
     "deepseek": ProviderPreset(
         name="deepseek",
         base_url="https://api.deepseek.com/v1",
-        default_model="deepseek-chat",
+        default_model="deepseek-flash",
         key_env="DEEPSEEK_API_KEY",
     ),
     "dashscope": ProviderPreset(

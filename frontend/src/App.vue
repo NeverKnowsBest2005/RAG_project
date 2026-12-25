@@ -1,4 +1,5 @@
 <script setup>
+import { Bot, X, PanelLeft, ChevronDown, Server, Layers } from 'lucide-vue-next'
 import {
   ref,
   computed,
@@ -59,6 +60,10 @@ const enableSkill = runtimeConfig.ENABLE_SKILL
 // 等待后端正式提供 NPC 角色目录
 // 不在生产环境注入开发样例角色
 const npcCatalog = ref([])
+const assistantPanel = ref(null)
+const statusPanel = ref(null)
+function closeMobileSessions() { if (window.innerWidth <= 760) sessionsOpen.value = false }
+const sessionsOpen = ref(!window.matchMedia('(max-width: 760px)').matches)
 const selectedNpcId = ref('')
 
 const npcLoading = ref(false)
@@ -430,6 +435,7 @@ async function createSession() {
     sessions.value.unshift(newSession)
     activeSessionId.value = newSession.id
     citationVisible.value = false
+    return newSession.id
   } catch (error) {
     if (!isWorkspaceRequestCurrent(version)) return
 
@@ -966,7 +972,7 @@ agentSummary: {
 }
 
 /* ========== 发送提问 ========== */
-const handleSend = () => {
+const handleSend = async () => {
   if (
     !canAccessWorkspace.value ||
     !canUseChat.value
@@ -978,8 +984,8 @@ const handleSend = () => {
     sessionBusy.value
   ) return
   if (!activeSessionId.value) {
-    sessionError.value = '请先点击左侧“新建”，创建一个会话'
-    return
+    const id = await createSession()
+    if (!id || id !== activeSessionId.value) return
   }
   sessionError.value = ''
   messages.value.push({
@@ -1353,7 +1359,7 @@ watch(
   <header class="app-header">
     <div class="header-inner">
       <div class="header-title">
-        <h1>{{ runtimeConfig.APP_NAME }}</h1>
+        <Layers :size="22" color="#2563eb"/><h1>{{ runtimeConfig.APP_NAME }}</h1>
       </div>
       <nav class="nav-tabs">
         <button
@@ -1362,7 +1368,7 @@ watch(
           :class="{ active: activeView === 'chat' }"
           @click="switchView('chat')"
         >
-          聊天对话
+          知识问答
         </button>
         <button
           v-if="canUseKnowledge"
@@ -1382,6 +1388,7 @@ watch(
         </button>
       </nav>
       <div class="header-user-actions">
+        <button class="quiet" aria-label="部署状态" title="部署状态" @click="statusPanel.showModal()"><Server :size="17"/></button>
         <UserIdentity
           :user="authUser"
           :demo-mode="!authRequired"
@@ -1395,28 +1402,35 @@ watch(
     </div>
   </header>
   <!-- 运行时部署状态 -->
-  <DeploymentStatus />
+  <dialog ref="statusPanel" class="drawer" aria-label="部署状态" @click.self="statusPanel.close()">
+    <div class="sheet"><div class="row"><strong>部署状态</strong><button class="quiet" aria-label="关闭" @click="statusPanel.close()"><X :size="18"/></button></div>
+    <DeploymentStatus /></div>
+  </dialog>
   <main class="app-main">
     <!-- Chat session sidebar + message pane -->
     <div v-if="activeView === 'chat' && canUseChat" class="chat-layout">
-      <SessionSidebar
+      <SessionSidebar v-show="sessionsOpen"
         :sessions="sessions"
         :current-id="activeSessionId"
         :busy="isRequesting || sessionBusy"
-        @create-session="createSession"
-        @switch-session="switchSession"
+        @create-session="createSession(); closeMobileSessions()"
+        @switch-session="switchSession($event); closeMobileSessions()"
         @rename-session="renameSession"
         @delete-session="deleteSession"
       />
-      <p v-if="sessionError" class="session-error">
-        {{ sessionError }}
-      </p>
       <div class="chat-wrapper">
+        <p v-if="sessionError" class="session-error" role="alert">{{ sessionError }}</p>
 
-<section
-  v-if="enableNpc && !npcLoading && !npcError && npcCatalog.length > 0"
-  class="npc-workspace"
->
+        <div class="chat-tools">
+          <button class="quiet" title="会话列表" aria-label="会话列表" :aria-expanded="sessionsOpen" @click="sessionsOpen = !sessionsOpen"><PanelLeft :size="18"/></button>
+          <button v-if="enableNpc" class="quiet picker" @click="assistantPanel.showModal()">
+            <Bot :size="18"/>{{ npcCatalog.find(n => n.id === selectedNpcId)?.name || '通用助手' }}<ChevronDown :size="15"/>
+          </button>
+          <label v-if="enableSkill" class="auto"><input v-model="skillAuto" type="checkbox" :disabled="isRequesting || sessionBusy"/>自动匹配技能</label>
+        </div>
+        <dialog ref="assistantPanel" class="drawer" aria-label="NPC 智能助手" @click.self="assistantPanel.close()">
+          <div class="sheet">
+            <div class="row"><strong>选择助手</strong><button class="quiet" aria-label="关闭" @click="assistantPanel.close()"><X :size="18"/></button></div>
   <p
     v-if="npcLoading"
     class="agent-integration-notice"
@@ -1462,23 +1476,11 @@ watch(
   >
     暂无可用 NPC，当前使用通用助手。
   </p>
-</section>
-
-<div
-  v-if="enableSkill"
-  class="skill-integration-notice"
->
-  <label>
-    <input
-      v-model="skillAuto"
-      type="checkbox"
-      :disabled="isRequesting || sessionBusy"
-    />
-    自动匹配 SKILL 技能
-  </label>
-</div>
+            <button class="apply" @click="assistantPanel.close()">完成</button>
+          </div>
+        </dialog>
         <div class="chat-list" ref="scrollRef">
-          <MessageList
+          <MessageList @suggest="inputText = $event"
             :messages="messages"
             @retry="handleRetry"
             @open-citation="handleOpenCitation"
@@ -1620,7 +1622,7 @@ watch(
   min-height: 0;
   width: 100%;
   min-width: 0;
-  max-width: 960px;
+  max-width: none;
   margin: 0 auto;
   background: #ffffff;
   border-left: 1px solid #e5e7eb;
@@ -1686,29 +1688,44 @@ watch(
   gap: 12px;
 }
 
-.npc-workspace {
-  flex-shrink: 0;
-  max-height: 38vh;
-  overflow-y: auto;
-  padding: 12px 16px;
-  border-bottom: 1px solid #e2e8f0;
-  background: #f8fafc;
-}
 
-.agent-integration-notice {
-  margin: 8px 0 0;
-  font-size: 12px;
-  color: #64748b;
-  line-height: 1.6;
-}
-
-.skill-integration-notice {
-  flex-shrink: 0;
-  padding: 9px 16px;
-  background: #eff6ff;
-  color: #1d4ed8;
-  font-size: 12px;
-  line-height: 1.6;
-  border-bottom: 1px solid #dbeafe;
+.header-title,.quiet,.chat-tools,.auto,.row {display:flex;align-items:center;gap:8px}
+.header-inner {max-width:none;gap:12px;padding:0 18px}
+.header-title h1 {font-size:16px}
+.nav-btn {padding:8px 14px;border-radius:9px}
+.nav-btn.active {background:#edf3ff;color:#245dd6;border-color:transparent}
+.chat-layout {position:relative}
+.chat-wrapper {border:0}
+.chat-tools {padding:9px 20px;flex:none}
+.quiet {background:none;border:0;color:#51627b;padding:8px;cursor:pointer;border-radius:9px;font:inherit;font-size:14px}
+.quiet:hover {background:#eff4fc}
+.picker {font-weight:600;color:#24364e}
+.auto {margin-left:auto;font-size:13px;color:#53647d;cursor:pointer}
+.auto input {accent-color:#2563eb}
+.chat-list {padding:12px max(20px, (100% - 920px)/2)}
+.drawer {margin:0 0 0 auto;padding:0;border:none;height:100dvh;max-height:none;width:min(420px,100vw);max-width:none;color:#162740;box-shadow:-8px 0 40px #14254b12}
+.drawer::backdrop {background:#14244040}
+.sheet {min-height:100%;padding:18px;background:#f7f9fc}
+.row {justify-content:space-between;margin-bottom:16px}
+.sheet :deep(.npc-grid) {grid-template-columns:1fr;gap:8px}
+.sheet :deep(.npc-card) {display:grid;grid-template-columns:52px 1fr;gap:3px;padding:12px;min-height:0;text-align:left}
+.sheet :deep(.card-top) {grid-row:span 2;position:static}
+.sheet :deep(.unselected-icon),.sheet :deep(.selected-icon) {display:none}
+.sheet :deep(.npc-card.selected) {background:#eaf2ff;border-color:#3976f0}
+.sheet :deep(.panel-header) {display:none}
+.sheet button:not(.quiet):not(.npc-card) {cursor:pointer}
+.sheet > button {margin-top:14px;border:0;color:#245dd6;background:#eaf1ff;border-radius:10px;padding:11px;width:100%}
+.sheet > button.apply {background:#2563eb;color:white}
+@media(max-width:760px){
+ .header-inner {flex-wrap:wrap;height:auto;padding:6px 10px;gap:4px}
+ .header-title h1 {font-size:0}
+ .header-title h1:after {content:'企业知识库';font-size:15px}
+ .nav-tabs {order:3;width:100%;justify-content:center}
+ .nav-btn {font-size:13px;padding:6px 9px}
+ .chat-tools {padding:6px 10px;gap:2px}
+ .chat-layout > :first-child {position:absolute;z-index:5;width:min(78vw,280px);box-shadow:0 0 0 100vmax #14244025}
+ .chat-layout > :first-child + .chat-wrapper .chat-tools {justify-content:flex-end}
+ .chat-layout:has(.session-sidebar:not([style*="display: none"])) .chat-tools > :first-child {position:absolute;right:8px;top:8px;z-index:6;background:white}
+ .auto {font-size:12px}
 }
 </style>

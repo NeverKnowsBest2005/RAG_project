@@ -161,6 +161,8 @@ def chat(
     if tool_choice is not None:
         kwargs["tool_choice"] = tool_choice
 
+    if model == "deepseek-flash":
+        kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
     completion = client.chat.completions.create(**kwargs)
     if not completion.choices:
         return Message(role="assistant", content=None)
@@ -204,6 +206,8 @@ def iter_chat(
     tool_calls_map: dict[int, dict[str, str]] = {}
     usage: Any = None
 
+    if model == "deepseek-flash":
+        kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
     response = client.chat.completions.create(**kwargs)
 
     for chunk in response:

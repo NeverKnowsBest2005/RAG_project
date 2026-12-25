@@ -4,7 +4,8 @@ x-app: &app
   build: {context: ., dockerfile: deploy/backend.Dockerfile}
   environment: &env
     AUTH_MODE: "off"
-    RAG_RETRIEVE_FIRST: "1"
+    RAG_RETRIEVE_FIRST: "0"
+    READ_PUBLIC_SAMPLES: "1"
     APP_DATA_DIR: /app/data
     DB_BACKEND: mysql
     MYSQL_HOST: mysql
@@ -19,16 +20,13 @@ x-app: &app
     RETRIEVAL_BACKEND: http
     RETRIEVAL_SERVICE_URL: http://retrieval:8100
     RETRIEVAL_SERVICE_TOKEN: ${SEARCH_TOKEN:?}
-    LLM_PROVIDER: openai
-    LLM_BASE_URL: http://llm:8080/v1
-    LLM_MODEL: qwen2.5:0.5b
-    LLM_API_KEY: local
-    LLM_TIMEOUT_SECONDS: 120
   volumes:
+    - ./backend/.env:/app/backend/.env:ro
     - state:/app/data
     - ./docs/skills:/app/docs/skills:ro
     - ./docs/knowledge_base:/app/docs/knowledge_base:ro
     - ./agent:/app/agent:ro
+    - ./tools:/app/tools:ro
     - ./backend/app:/app/backend/app:ro
     - ./retrieval:/app/retrieval:ro
     - ./deploy/phase4:/app/phase4:ro

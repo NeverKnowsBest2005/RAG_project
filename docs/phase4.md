@@ -1,5 +1,13 @@
 # 第四阶段运行与验收
 
+## 模型选择
+
+默认由问答和工单服务只读挂载 `backend/.env`。首次部署请从 `backend/.env.example` 复制，设置 `LLM_PROVIDER=deepseek`、`DEEPSEEK_API_KEY` 和 `FORCE_MOCK=false`。使用供应商密钥时留空 `LLM_API_KEY`，它有更高优先级。留空 `LLM_BASE_URL` 和 `LLM_MODEL` 时默认使用 DeepSeek 官方接口和 `deepseek-flash`。修改后运行 `docker compose --env-file .env.phase4 restart backend issues`。
+
+云端模式会将问题、相关上下文和检索片段发送给供应商，并可能产生费用。只使用获准外发的资料。日常问候直接回答，企业问题由模型调用检索工具。下方实测数据属于原本地模式。
+
+需要本地推理时运行 `powershell -File deploy/phase4/start.ps1 -LocalModel`。该选项加载 `compose.local.yaml`，切换到 Qwen 并开启优先检索。再次运行不带此参数的启动脚本即可恢复云端模式。模型切换为手动操作，云端模式下本地模型容器仍可待命。
+
 在仓库根目录使用 PowerShell 和 Docker Desktop 的 Linux 容器。项目名为 rag4，使用单独的命名卷。当前机器已有三个应用镜像，实际部署复用了它们，并以只读挂载加载更新的代码和文档。
 
 ```powershell

@@ -19,8 +19,7 @@ function openCitation(source) {
   emit('open-citation', source)
 }
 
-// 默认展开
-const expanded = ref(true)
+const expanded = ref(false)
 const toggle = () => {
   expanded.value = !expanded.value
 }
@@ -29,7 +28,7 @@ const toggle = () => {
 <template>
   <div class="source-panel">
     <!-- 折叠头部 -->
-    <button class="source-header" @click="toggle" type="button">
+    <button class="source-header" :aria-expanded="expanded" @click="toggle" type="button">
       <span class="source-title">
         <span class="source-icon">📎</span>
         引用来源（{{ sources.length }}）
